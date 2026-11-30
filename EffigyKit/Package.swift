@@ -10,8 +10,12 @@ let package = Package(
     products: [
         .library(name: "EffigyKit", targets: ["EffigyKit"])
     ],
+    dependencies: [
+        // Shared with Reliquary: ~/Developer/unreal-drop
+        .package(path: "../../unreal-drop")
+    ],
     targets: [
-        .target(name: "EffigyKit"),
+        .target(name: "EffigyKit", dependencies: [.product(name: "UnrealDrop", package: "unreal-drop")]),
         .testTarget(name: "EffigyKitTests", dependencies: ["EffigyKit"])
     ],
     swiftLanguageModes: [.v5]

@@ -22,7 +22,7 @@ struct CameraState: Identifiable {
 }
 
 enum AppMode: String, CaseIterable, Identifiable {
-    case live = "Live", calibrate = "Calibrate", takes = "Takes"
+    case live = "Live", calibrate = "Calibrate", takes = "Takes", library = "Library"
     var id: String { rawValue }
 }
 
@@ -51,6 +51,12 @@ final class AppModel {
     var takeName = "Take_01"
     var recordingTake: String?
     var recordingStartedAt: Date?
+
+    // Library (every session's takes)
+    var library: [LibraryEntry] = []
+    var librarySelection: Set<LibraryEntry.ID> = []
+    var libraryProgress: (done: Int, total: Int)?
+    var libraryMessage: String?
 
     // Takes
     var takes: [TakeInfo] = []
@@ -409,6 +415,20 @@ final class AppModel {
         return nil
     }
 
+    /// Reads a take's recordings (best available per camera, plus final-pass hands) and
+    /// processes them. Safe off the main actor; used by Takes and the Library.
+    nonisolated static func load(folder: URL, info: TakeInfo, calibrations: [String: DeviceCalibration],
+                                 rest: RestSkeleton?) -> ProcessedTake? {
+        let tracks: [DeviceTrack] = info.devices.compactMap { d in
+            guard let url = bestJoints(in: folder, device: d), let frames = try? JointsFile.read(url) else { return nil }
+            let stem = d.cameraName.replacingOccurrences(of: " ", with: "")
+            return DeviceTrack(deviceID: d.deviceID, frames: frames, clock: d.clock,
+                               calibration: calibrations[d.deviceID] ?? .uncalibrated(d.deviceID),
+                               hands: HandsFile.read(folder.appendingPathComponent("\(stem).hands.json")))
+        }
+        return TakeProcessor.process(tracks: tracks, settings: info.cleanup, rest: rest)
+    }
+
     // MARK: Final pass (Phase 4)
 
     /// Runs Vision's 3D body pose over each camera's full recording to fill joints ARKit lost,
@@ -420,7 +440,7 @@ final class AppModel {
         finalPassProgress[take] = 0
         let devices = info.devices
         Task { [weak self] in
-            var checked = 0, improved = 0, filled = 0, missing: [String] = []
+            var checked = 0, improved = 0, filled = 0, handFrames = 0, missing: [String] = []
             for (k, d) in devices.enumerated() {
                 let stem = d.cameraName.replacingOccurrences(of: " ", with: "")
                 let video = folder.appendingPathComponent("\(stem).mov")
@@ -434,16 +454,20 @@ final class AppModel {
                 let count = Double(devices.count)
                 do {
                     let r = try await VisionPass.run(video: video, joints: source,
-                                                     output: folder.appendingPathComponent("\(stem).final.joints")) { p in
+                                                     output: folder.appendingPathComponent("\(stem).final.joints"),
+                                                     handsOutput: folder.appendingPathComponent("\(stem).hands.json")) { p in
                         Task { @MainActor in self?.finalPassProgress[take] = (Double(k) + p) / count }
                     }
                     checked += r.framesChecked; improved += r.framesImproved; filled += r.jointsFilled
+                    handFrames += r.handFrames
                 } catch {
                     missing.append("\(d.cameraName) (\(error.localizedDescription))")
                 }
             }
             var note = checked == 0 ? "ARKit tracked every joint; nothing to fill."
                 : "Filled \(filled) joints in \(improved) of \(checked) frames where ARKit lost track."
+            note += handFrames == 0 ? " No hands found, so fingers stay relaxed."
+                : " Read finger curls from \(handFrames) frames."
             if !missing.isEmpty { note += " Skipped: \(missing.joined(separator: ", "))." }
             let finalNote = note
             await MainActor.run {
@@ -503,13 +527,7 @@ final class AppModel {
                 return
             }
             let result: ProcessedTake? = await Task.detached(priority: .userInitiated) {
-                let tracks: [DeviceTrack] = info.devices.compactMap { d in
-                    guard let url = AppModel.bestJoints(in: folder, device: d),
-                          let frames = try? JointsFile.read(url) else { return nil }
-                    return DeviceTrack(deviceID: d.deviceID, frames: frames, clock: d.clock,
-                                       calibration: cals[d.deviceID] ?? .uncalibrated(d.deviceID))
-                }
-                return TakeProcessor.process(tracks: tracks, settings: info.cleanup, rest: rest)
+                AppModel.load(folder: folder, info: info, calibrations: cals, rest: rest)
             }.value
             if Task.isCancelled { return }
             await MainActor.run {
@@ -548,7 +566,7 @@ final class AppModel {
             }
             let url = try UnrealInbox.send(p, assetName: assetName(for: take), session: session.name,
                                            projectPath: settings.unrealProjectPath, extras: extras)
-            lastExport = "Sent to \(url.deletingLastPathComponent().path). In Unreal run Effigy/import_effigy.py."
+            lastExport = "Sent to \(url.deletingLastPathComponent().path). In Unreal run Inbox/import_inbox.py."
             if var info = selectedTakeInfo { info.exportedAs = url.lastPathComponent; save(info) }
         } catch {
             lastExport = error.localizedDescription

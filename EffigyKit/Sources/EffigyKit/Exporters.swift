@@ -28,6 +28,10 @@ func drawLength(_ i: Int, rest: RestSkeleton) -> Float {
     if let child = bones.indices.first(where: { bones[$0].parent == i && bones[i].tail != nil && bones[$0].head == bones[i].tail }) {
         return rest.offsets[child].length
     }
+    if bones[i].finger != nil, let child = bones.indices.first(where: { bones[$0].parent == i && bones[$0].finger != nil }) {
+        return rest.offsets[child].length
+    }
+    if bones[i].finger != nil { return bones[i].defaultLength * rest.handScale }
     return bones[i].defaultLength
 }
 

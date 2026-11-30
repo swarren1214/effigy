@@ -27,7 +27,7 @@ Requires Xcode 26+, macOS 26+, iOS 26+, and a device with an A12 chip or newer f
 4. **Live:** type a take name and press **Record** (⌘R). Press again to stop.
 5. **Takes:** review, adjust cleanup, then **Send to Unreal Inbox** (choose the project in
    Settings first) or **Export File…**.
-6. In Unreal: Tools → Execute Python Script… → `<Project>/Effigy/import_effigy.py`.
+6. In Unreal: Tools → Execute Python Script… → `<Project>/Inbox/import_inbox.py`.
 
 ## Phase 3: Live Link, face and audio
 
@@ -41,7 +41,7 @@ Requires Xcode 26+, macOS 26+, iOS 26+, and a device with an A12 chip or newer f
   take's slate and number. Epic doesn't fully document the OSC commands, so they're editable.
   Set Live Link Face's timecode to NTP so the face lines up.
 - **Dialogue:** a WAV per take from the chosen Mac input, with a level meter and clip warning.
-- **Sequences:** Send to Unreal Inbox also sends the WAV and a sidecar; `import_effigy.py`
+- **Sequences:** Send to Unreal Inbox also sends the WAV and a manifest; `import_inbox.py`
   builds `LS_<Asset>` with the body animation and the dialogue lined up. Add the processed face
   to that Sequence after MetaHuman Animator runs.
 
@@ -53,11 +53,27 @@ writes `<Cam>.final.joints`. Processing always uses the best file: final, then t
 then the live stream. Run it by hand from the take inspector, or turn off the automatic run in
 Settings → General.
 
+## Phase 5: fingers, library, shared inbox
+
+- **Fingers:** the final pass also runs Vision's hand pose on every other frame of each camera,
+  measures how far each finger is curled and writes `<Cam>.hands.json`. Cameras are blended by
+  confidence, short gaps are bridged, and hands nobody saw ease back to a relaxed pose. The
+  skeleton gains the Mannequin finger bones (thumb/index/middle/ring/pinky _01…_03). Curls are
+  a single bend per finger (no spread), and Vision drops hands it can't tell left from right.
+  Takes processed before Phase 5 need the final pass run again to get fingers.
+- **Library:** every take from every session in one table. Search, filter by session and
+  rating, rate inline, double-click to open in Takes. Select several to send to Unreal or export
+  them together; each is processed with its own session's calibration and performer.
+- **Shared inbox:** Effigy and Reliquary both deliver through `~/Developer/unreal-drop`
+  (UnrealDrop). Files land in `<Project>/Inbox/<Tool>/<Group>/` with a `.drop.json` manifest
+  written last; one script, `Inbox/import_inbox.py`, imports everything waiting and skips what
+  it already imported. Reliquary's Settings has a toggle to drop finished assets there too.
+
 ## Output
 
 Takes are written as glTF binary (`.glb`) on an Effigy skeleton whose bones are named like the
 UE5 Mannequin (root, pelvis, spine_01…05, neck_01…02, head, clavicle/upperarm/lowerarm/hand,
-thigh/calf/foot/ball). Right-click an imported animation → Retarget Animations to put it on
+thigh/calf/foot/ball, and the fingers). Right-click an imported animation → Retarget Animations to put it on
 Manny, Quinn or a MetaHuman. BVH export is there for Blender and MotionBuilder.
 
 Sessions live in `~/Movies/Effigy/<Session>/`: `session.json`, `calibration.json`,

@@ -15,6 +15,16 @@ DD="build/DerivedData"
     swift test --package-path EffigyKit 2>&1 || status=$?
 
     echo
+    echo "=== UnrealDrop tests (shared with Reliquary) ==="
+    swift test --package-path ../unreal-drop 2>&1 || status=$?
+
+    if [ -d ../reliquary ]; then
+        echo
+        echo "=== Reliquary (uses UnrealDrop) ==="
+        swift build --package-path ../reliquary 2>&1 || status=$?
+    fi
+
+    echo
     echo "=== Effigy (Mac) ==="
     xcodebuild -project Effigy.xcodeproj -scheme Effigy -configuration Release \
         -derivedDataPath "$DD" -allowProvisioningUpdates build 2>&1 | grep -E "error:|warning: .*(deprecated|unused)|BUILD|Signing|\*\*" ; mac=${PIPESTATUS[0]}

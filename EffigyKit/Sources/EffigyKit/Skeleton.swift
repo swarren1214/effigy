@@ -132,6 +132,45 @@ public struct BoneDef: Sendable {
     public let restSecondary: Vec3
     /// Length used when the bone has no tail joint (leaves): metres.
     public let defaultLength: Float
+    /// Set on finger bones. ARKit doesn't track fingers, so these are posed from curl values
+    /// (Vision's hand pose in the final pass) rather than from joints.
+    public var finger: FingerRef? = nil
+}
+
+/// Which finger segment a bone is.
+public struct FingerRef: Sendable, Equatable {
+    public enum Side: String, Sendable, Codable { case left = "l", right = "r" }
+    public let side: Side
+    /// 0 thumb, 1 index, 2 middle, 3 ring, 4 pinky.
+    public let digit: Int
+    /// 0 = _01 (proximal) … 2 = _03 (distal).
+    public let segment: Int
+
+    public static let digitNames = ["thumb", "index", "middle", "ring", "pinky"]
+    /// Segment lengths (metres) for an average adult hand; scaled per performer.
+    static let segmentLengths: [[Float]] = [
+        [0.040, 0.032, 0.027], [0.045, 0.025, 0.021], [0.050, 0.030, 0.023],
+        [0.046, 0.028, 0.022], [0.036, 0.021, 0.019]
+    ]
+    /// Where each finger's _01 starts, in the hand's rest frame for the left hand:
+    /// (along the hand, up, forward). Mirrored in x for the right hand.
+    static let knuckles: [Vec3] = [
+        Vec3(0.030, -0.012, 0.028), Vec3(0.095, 0, 0.024), Vec3(0.097, 0, 0.004),
+        Vec3(0.092, 0, -0.014), Vec3(0.084, -0.004, -0.031)
+    ]
+    /// Bend at full curl per segment (radians).
+    static let maxBend: [[Float]] = [
+        [35, 50, 70], [80, 100, 70], [85, 100, 70], [85, 100, 70], [85, 100, 70]
+    ].map { $0.map { $0 * .pi / 180 } }
+
+    /// Rest direction: along the hand, the thumb angled forward.
+    public var restDirection: Vec3 {
+        let x: Float = side == .left ? 1 : -1
+        return digit == 0 ? Vec3(0.7 * x, -0.1, 0.7).normalized : Vec3(x, 0, 0)
+    }
+    /// The axis a finger bends about, in its rest frame: bending carries it toward the palm,
+    /// which faces down in the T-pose.
+    public var bendAxis: Vec3 { simd_cross(restDirection, Vec3(0, -1, 0)).normalized }
 }
 
 public enum EffigySkeleton {
@@ -171,8 +210,26 @@ public enum EffigySkeleton {
             b("calf_r", 22, .rightLeg, .rightFoot, down, .bendLower, back),                     // 23
             b("foot_r", 23, .rightFoot, .rightToes, fwd, .footUp, up),                          // 24
             b("ball_r", 24, .rightToes, .rightToesEnd, fwd, .inheritParent, up, 0.06)           // 25
-        ]
+        ] + fingerBones(handL: 13, handR: 17, firstIndex: 26)
     }()
+
+    /// thumb/index/middle/ring/pinky _01…_03, left then right (UE5 Mannequin names). 26…55.
+    static func fingerBones(handL: Int, handR: Int, firstIndex: Int) -> [BoneDef] {
+        var out: [BoneDef] = []
+        for (side, hand) in [(FingerRef.Side.left, handL), (.right, handR)] {
+            for digit in 0..<5 {
+                for seg in 0..<3 {
+                    let ref = FingerRef(side: side, digit: digit, segment: seg)
+                    let parent = seg == 0 ? hand : firstIndex + out.count - 1
+                    out.append(BoneDef(name: "\(FingerRef.digitNames[digit])_0\(seg + 1)_\(side.rawValue)", parent: parent,
+                                       head: nil, tail: nil, restDirection: ref.restDirection, secondary: .inheritParent,
+                                       restSecondary: Vec3(0, 0, 1), defaultLength: FingerRef.segmentLengths[digit][seg],
+                                       finger: ref))
+                }
+            }
+        }
+        return out
+    }
 
     public static func index(of name: String) -> Int? { bones.firstIndex { $0.name == name } }
 

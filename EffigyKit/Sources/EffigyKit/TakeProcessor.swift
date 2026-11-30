@@ -7,9 +7,13 @@ public struct DeviceTrack: Sendable {
     public var frames: [SkeletonFrame]
     public var clock: ClockMapping
     public var calibration: DeviceCalibration
+    /// Finger curls from the final pass (empty until it has run).
+    public var hands: [HandSample]
 
-    public init(deviceID: String, frames: [SkeletonFrame], clock: ClockMapping, calibration: DeviceCalibration) {
+    public init(deviceID: String, frames: [SkeletonFrame], clock: ClockMapping, calibration: DeviceCalibration,
+                hands: [HandSample] = []) {
         self.deviceID = deviceID; self.frames = frames; self.clock = clock; self.calibration = calibration
+        self.hands = hands
     }
 }
 
@@ -25,6 +29,8 @@ public struct ProcessedTake: Sendable {
     public var coverage: [String: [Bool]]
     /// Mac-clock time of output frame 0 (to line up audio).
     public var startMacTime: Double
+    /// Finger curls per frame; empty when no camera's final pass found hands.
+    public var curls: [FingerCurls] = []
     public var duration: Double { Double(max(0, poses.count - 1)) / fps }
 }
 
@@ -82,18 +88,23 @@ public enum TakeProcessor {
         if settings.footLocking { poses = Cleanup.lockFeet(poses, contacts: contacts, strength: settings.footLockStrength) }
 
         let restSkeleton = rest ?? SkeletonSolver.measureRest(from: poses)
+        let handTracks = usable.map { t in t.hands.map { (time: t.clock.macTime(forDevice: $0.deviceTime), sample: $0) } }
+        let curls = handTracks.allSatisfy(\.isEmpty) ? [] : HandCurl.resample(handTracks, start: trimStart, fps: fps, count: poses.count)
         var solved: [SolvedFrame] = []
         var prev: SolvedFrame?
-        for p in poses {
-            let f = SkeletonSolver.solve(pose: p, rest: restSkeleton, rootMotion: settings.rootMotion, previous: prev)
+        for (i, p) in poses.enumerated() {
+            let f = SkeletonSolver.solve(pose: p, rest: restSkeleton, rootMotion: settings.rootMotion, previous: prev,
+                                         curls: i < curls.count ? curls[i] : nil)
             solved.append(f)
             prev = f
         }
         let quality = QualityReport(boneStretchCM: stretch,
                                     footSlideCMPerSecond: Cleanup.footSlide(solved, contacts: contacts, fps: fps),
                                     swapsDropped: swaps)
-        return ProcessedTake(fps: fps, poses: poses, frames: solved, rest: restSkeleton, contacts: contacts,
-                             quality: quality, coverage: coverage, startMacTime: trimStart)
+        var take = ProcessedTake(fps: fps, poses: poses, frames: solved, rest: restSkeleton, contacts: contacts,
+                                 quality: quality, coverage: coverage, startMacTime: trimStart)
+        take.curls = curls
+        return take
     }
 
     /// Linear interpolation between the two frames around time `t`. Nil in gaps over 0.1 s or

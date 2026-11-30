@@ -273,3 +273,59 @@ enum SymmetricKeyFactory { static func make() -> SymmetricKey { SymmetricKey(siz
         #expect(close(merged.0[.leftHand], tPose()[.leftHand], 1e-3))
     }
 }
+
+@Suite struct FingerTests {
+    @Test func skeletonHasMannequinFingers() {
+        #expect(EffigySkeleton.bones.count == 56)
+        #expect(Set(EffigySkeleton.bones.map(\.name)).count == 56)
+        let i = EffigySkeleton.index(of: "index_02_r")!
+        #expect(EffigySkeleton.bones[i].parent == EffigySkeleton.index(of: "index_01_r"))
+        #expect(EffigySkeleton.bones[EffigySkeleton.index(of: "thumb_01_l")!].parent == EffigySkeleton.index(of: "hand_l"))
+    }
+
+    @Test func curlsBendFingersTowardThePalm() {
+        let rest = SkeletonSolver.measureRest(from: [tPose()])
+        let tip = EffigySkeleton.index(of: "index_03_l")!
+        let open = SkeletonSolver.solve(pose: tPose(), rest: rest, rootMotion: false, previous: nil,
+                                        curls: FingerCurls(left: [0, 0, 0, 0, 0], right: [0, 0, 0, 0, 0]))
+        let fist = SkeletonSolver.solve(pose: tPose(), rest: rest, rootMotion: false, previous: nil,
+                                        curls: FingerCurls(left: [1, 1, 1, 1, 1], right: [1, 1, 1, 1, 1]))
+        // Palms face down in the T-pose: a fist pulls the fingertip down and back toward the wrist.
+        #expect(fist.worldPositions[tip].y < open.worldPositions[tip].y - 0.02)
+        #expect(fist.worldPositions[tip].x < open.worldPositions[tip].x)
+        // Open fingers carry on past the hand.
+        let hand = EffigySkeleton.index(of: "hand_l")!
+        #expect(open.worldPositions[tip].x > open.worldPositions[hand].x + 0.1)
+        // Right hand mirrors the left.
+        let tipR = EffigySkeleton.index(of: "index_03_r")!
+        #expect(abs(fist.worldPositions[tipR].y - fist.worldPositions[tip].y) < 1e-3)
+    }
+
+    @Test func curlFromImagePoints() {
+        let straight = [SIMD2<Float>(0, 0), SIMD2(0.04, 0), SIMD2(0.07, 0), SIMD2(0.09, 0)]
+        let bent = [SIMD2<Float>(0, 0), SIMD2(0.04, 0), SIMD2(0.04, 0.03), SIMD2(0.02, 0.03)]
+        #expect(HandCurl.curl(straight, thumb: false)! < 0.01)
+        #expect(HandCurl.curl(bent, thumb: false)! > 0.6)
+    }
+
+    @Test func oldPerformersGainFingers() throws {
+        let rest = SkeletonSolver.measureRest(from: [tPose()])
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(rest)) as! [String: Any]
+        json["offsets"] = Array((json["offsets"] as! [Any]).prefix(26))
+        let decoded = try JSONDecoder().decode(RestSkeleton.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(decoded.offsets.count == 56)
+        #expect(decoded == rest)
+    }
+
+    @Test func resampleBlendsAndFills() {
+        let s1 = HandSample(deviceTime: 0, side: .left, curls: [1, 1, 1, 1, 1], confidence: [1, 1, 1, 1, 1])
+        let s2 = HandSample(deviceTime: 0, side: .left, curls: [0, 0, 0, 0, 0], confidence: [1, 1, 1, 1, 1])
+        let track = [(time: 0.0, sample: s1), (time: 0.2, sample: s2)]
+        let out = HandCurl.resample([track], start: 0, fps: 60, count: 60)
+        #expect(out.count == 60)
+        #expect(out[0].left[1] > 0.7)
+        #expect(out[6].left[1] > 0.2 && out[6].left[1] < out[0].left[1])                // interpolating down
+        #expect(abs(out[59].left[1] - FingerCurls.relaxedValue) < 0.05)                   // eased back to relaxed
+        #expect(abs(out[30].right[0] - FingerCurls.relaxedValue) < 1e-4)                  // never seen
+    }
+}

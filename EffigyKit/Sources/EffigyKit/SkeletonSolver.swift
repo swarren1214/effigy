@@ -12,6 +12,41 @@ public struct RestSkeleton: Codable, Sendable, Equatable {
     public init(offsets: [Vec3], pelvisHeight: Float) {
         self.offsets = offsets
         self.pelvisHeight = pelvisHeight
+        placeFingers()
+    }
+
+    private enum CodingKeys: String, CodingKey { case offsets, pelvisHeight }
+
+    /// Performers measured before fingers existed have 26 offsets; the fingers are added here.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        offsets = try c.decode([Vec3].self, forKey: .offsets)
+        pelvisHeight = try c.decode(Float.self, forKey: .pelvisHeight)
+        placeFingers()
+    }
+
+    /// Hand size relative to an average adult, from the forearm length.
+    public var handScale: Float {
+        guard let h = EffigySkeleton.index(of: "hand_l"), h < offsets.count else { return 1 }
+        return min(1.3, max(0.7, offsets[h].length / 0.26))
+    }
+
+    /// Finger offsets come from fixed proportions scaled to the performer: ARKit doesn't see
+    /// fingers, and Vision's 2D hand points don't give reliable lengths.
+    mutating func placeFingers() {
+        let bones = EffigySkeleton.bones
+        if offsets.count < bones.count { offsets += Array(repeating: .zero, count: bones.count - offsets.count) }
+        let s = handScale
+        for (i, b) in bones.enumerated() {
+            guard let f = b.finger else { continue }
+            if f.segment == 0 {
+                var k = FingerRef.knuckles[f.digit]
+                if f.side == .right { k.x = -k.x }
+                offsets[i] = k * s
+            } else {
+                offsets[i] = f.restDirection * FingerRef.segmentLengths[f.digit][f.segment - 1] * s
+            }
+        }
     }
 
     /// Rest-pose world position of every bone head (pelvis placed at `pelvisHeight`).
@@ -54,7 +89,7 @@ public enum SkeletonSolver {
         }
         let lengths = bones.indices.map(length)
 
-        for (i, bone) in bones.enumerated() {
+        for (i, bone) in bones.enumerated() where bone.finger == nil {
             guard let parent = bone.parent else { continue }
             let parentBone = bones[parent]
             if parentBone.tail != nil, parentBone.tail == bone.head {
@@ -72,7 +107,7 @@ public enum SkeletonSolver {
             }
         }
         // Symmetrise left/right side offsets so the skeleton isn't lopsided from noise.
-        for (li, lb) in bones.enumerated() where lb.name.hasSuffix("_l") {
+        for (li, lb) in bones.enumerated() where lb.name.hasSuffix("_l") && lb.finger == nil {
             guard let ri = EffigySkeleton.index(of: String(lb.name.dropLast(2)) + "_r") else { continue }
             let l = offsets[li], r = offsets[ri]
             let avg = Vec3((abs(l.x) + abs(r.x)) / 2, (l.y + r.y) / 2, (l.z + r.z) / 2)
@@ -92,7 +127,8 @@ public enum SkeletonSolver {
 
     /// Solves one pose onto the skeleton. `previous` supplies rotations for bones whose joints
     /// are missing or degenerate this frame, so the skeleton holds still instead of snapping.
-    public static func solve(pose: Pose, rest: RestSkeleton, rootMotion: Bool, previous: SolvedFrame?) -> SolvedFrame {
+    public static func solve(pose: Pose, rest: RestSkeleton, rootMotion: Bool, previous: SolvedFrame?,
+                             curls: FingerCurls? = nil) -> SolvedFrame {
         let bones = EffigySkeleton.bones
         var world = Array(repeating: simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), count: bones.count)
 
@@ -105,8 +141,16 @@ public enum SkeletonSolver {
             let yaw = atan2(f.x, f.z)
             world[0] = simd_quatf(angle: yaw, axis: Vec3(0, 1, 0))
         }
+        let hands = curls ?? .relaxed
         for i in 1..<bones.count {
             let parentRot = world[bones[i].parent!]
+            if let f = bones[i].finger {
+                // Fingers: bend each segment toward the palm by the finger's curl.
+                let curl = hands.value(f.side, f.digit)
+                let local = simd_quatf(angle: curl * FingerRef.maxBend[f.digit][f.segment], axis: f.bendAxis)
+                world[i] = (parentRot * local).normalized
+                continue
+            }
             if let r = worldRotation(of: i, in: pose, parentRotation: parentRot, previous: previous.map { worldRotations(of: $0)[i] }) {
                 world[i] = simd_quatf(r)
             } else if let prev = previous {

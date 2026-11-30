@@ -25,6 +25,7 @@ struct ContentView: View {
                 case .live: LiveWallView()
                 case .calibrate: CalibrationView()
                 case .takes: TakesView()
+                case .library: LibraryView()
                 }
             }
             .overlay(alignment: .bottom) { bannerView }
@@ -34,6 +35,7 @@ struct ContentView: View {
                 switch model.mode {
                 case .live, .calibrate: LiveInspector()
                 case .takes: TakeInspector()
+                case .library: LibraryInspector()
                 }
             }
             .inspectorColumnWidth(min: 280, ideal: 320, max: 380)
@@ -59,7 +61,7 @@ struct ContentView: View {
                     ForEach(AppMode.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 280)
+                .frame(width: 360)
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 TextField("Take name", text: $model.takeName)
