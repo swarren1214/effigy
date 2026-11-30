@@ -1,0 +1,219 @@
+import CryptoKit
+import Foundation
+import simd
+import Testing
+@testable import EffigyKit
+
+/// A T-pose facing +Z, 1.8 m performer, matching the Effigy rest conventions.
+func tPose(yaw: Float = 0, shift: Vec3 = .zero) -> Pose {
+    var p = Pose.empty
+    let pts: [TrackedJoint: Vec3] = [
+        .hips: Vec3(0, 1.0, 0), .spine2: Vec3(0, 1.08, 0), .spine3: Vec3(0, 1.16, 0), .spine4: Vec3(0, 1.24, 0),
+        .spine5: Vec3(0, 1.32, 0), .spine7: Vec3(0, 1.45, 0), .neck1: Vec3(0, 1.50, 0), .neck3: Vec3(0, 1.56, 0),
+        .neck4: Vec3(0, 1.60, 0), .head: Vec3(0, 1.65, 0), .leftEye: Vec3(0.03, 1.72, 0.08), .rightEye: Vec3(-0.03, 1.72, 0.08),
+        .leftShoulder: Vec3(0.04, 1.45, 0), .leftArm: Vec3(0.18, 1.45, 0), .leftForearm: Vec3(0.46, 1.45, 0),
+        .leftHand: Vec3(0.72, 1.45, 0), .leftHandMid: Vec3(0.80, 1.45, 0),
+        .leftUpLeg: Vec3(0.10, 0.95, 0), .leftLeg: Vec3(0.10, 0.52, 0), .leftFoot: Vec3(0.10, 0.08, 0),
+        .leftToes: Vec3(0.10, 0.02, 0.14), .leftToesEnd: Vec3(0.10, 0.02, 0.20)
+    ]
+    let q = simd_quatf(angle: yaw, axis: Vec3(0, 1, 0))
+    for j in TrackedJoint.allCases {
+        let src: Vec3
+        if let v = pts[j] { src = v } else {
+            let m = pts[j.mirrored]!
+            src = Vec3(-m.x, m.y, m.z)
+        }
+        p[j] = q.act(src) + shift
+        p.tracked[j.index] = true
+    }
+    return p
+}
+
+func close(_ a: Vec3, _ b: Vec3, _ tol: Float = 1e-3) -> Bool { simd_distance(a, b) < tol }
+func angle(_ q: simd_quatf) -> Float { abs(q.normalized.angle).truncatingRemainder(dividingBy: 2 * .pi) }
+
+@Suite struct MathTests {
+    @Test func eulerRoundTrip() {
+        for e in [Vec3(10, 20, 30), Vec3(-80, 45, 170), Vec3(0, 89, 0), Vec3(120, -30, -60)] {
+            let q = EulerXYZ.quaternion(fromDegrees: e)
+            let back = EulerXYZ.quaternion(fromDegrees: EulerXYZ.degrees(from: q))
+            #expect(abs(simd_dot(q.vector, back.vector)) > 0.9999)
+        }
+    }
+
+    @Test func unwrapRemovesJumps() {
+        let out = EulerXYZ.unwrap([Vec3(170, 0, 0), Vec3(-175, 0, 0)])
+        #expect(abs(out[1].x - 185) < 1e-3)
+    }
+
+    @Test func rigidInverse() {
+        let m = simd_float4x4.yawTranslation(yaw: 0.7, translation: Vec3(1, 2, 3))
+        let p = Vec3(0.3, -0.2, 5)
+        #expect(close(m.rigidInverse.transformPoint(m.transformPoint(p)), p))
+    }
+}
+
+@Suite struct SolverTests {
+    @Test func tPoseSolvesToIdentity() {
+        let pose = tPose()
+        let rest = SkeletonSolver.measureRest(from: [pose])
+        let f = SkeletonSolver.solve(pose: pose, rest: rest, rootMotion: false, previous: nil)
+        for name in ["pelvis", "spine_01", "spine_03", "upperarm_l", "lowerarm_l", "upperarm_r", "thigh_l", "calf_r"] {
+            let i = EffigySkeleton.index(of: name)!
+            #expect(angle(f.localRotations[i]) < 0.02, "\(name) should be at rest")
+        }
+        // Forward kinematics lands the hands where the pose has them.
+        let handL = EffigySkeleton.index(of: "hand_l")!
+        #expect(close(f.worldPositions[handL], pose[.leftHand], 0.02))
+    }
+
+    @Test func turningTheBodyTurnsThePelvis() {
+        let rest = SkeletonSolver.measureRest(from: [tPose()])
+        let f = SkeletonSolver.solve(pose: tPose(yaw: .pi / 2), rest: rest, rootMotion: false, previous: nil)
+        let pelvis = f.localRotations[1]
+        let fwd = pelvis.act(Vec3(0, 0, 1))
+        #expect(close(fwd, Vec3(1, 0, 0), 0.02))
+    }
+
+    @Test func bentElbowBendsForward() {
+        var pose = tPose()
+        // Forearm folded forward 90°.
+        pose[.leftHand] = pose[.leftForearm] + Vec3(0, 0, 0.26)
+        pose[.leftHandMid] = pose[.leftHand] + Vec3(0, 0, 0.08)
+        let rest = SkeletonSolver.measureRest(from: [tPose()])
+        let f = SkeletonSolver.solve(pose: pose, rest: rest, rootMotion: false, previous: nil)
+        let hand = EffigySkeleton.index(of: "hand_l")!
+        #expect(close(f.worldPositions[hand], pose[.leftHand], 0.03))
+    }
+}
+
+@Suite struct FusionTests {
+    @Test func averagesAgreeingDevices() {
+        let a = Observation(deviceID: "A", pose: tPose(shift: Vec3(0.01, 0, 0)), cameraPosition: Vec3(0, 1.2, 3))
+        let b = Observation(deviceID: "B", pose: tPose(shift: Vec3(-0.01, 0, 0)), cameraPosition: Vec3(3, 1.2, 0))
+        let r = Fusion.fuse([a, b], reference: nil)!
+        #expect(r.rejected.isEmpty)
+        #expect(close(r.pose[.hips], Vec3(0, 1, 0), 0.015))
+    }
+
+    @Test func rejectsMirroredDevice() {
+        let good1 = Observation(deviceID: "A", pose: tPose(), cameraPosition: Vec3(0, 1.2, 3))
+        let good2 = Observation(deviceID: "B", pose: tPose(), cameraPosition: Vec3(3, 1.2, 0))
+        let flipped = Observation(deviceID: "C", pose: tPose(yaw: .pi), cameraPosition: Vec3(0, 1.2, -3))
+        let r = Fusion.fuse([good1, good2, flipped], reference: nil)!
+        #expect(r.rejected == ["C"])
+    }
+}
+
+@Suite struct CalibrationTests {
+    @Test func walkFitRecoversYawAndShift() {
+        let path = (0..<200).map { i -> Vec3 in
+            let t = Float(i) / 30
+            return Vec3(cos(t) * 1.2, 1, sin(t * 0.7) * 0.9)
+        }
+        let truth = simd_float4x4.yawTranslation(yaw: 0.3, translation: Vec3(0.2, 0, -0.1))
+        let moved = path.map { truth.rigidInverse.transformPoint($0) }
+        let fit = Calibration.fitYawTranslation(reference: path, moving: moved)!
+        #expect(fit.rmsCM < 0.1)
+        let p = moved[50]
+        #expect(close(fit.correction.transformPoint(p), path[50], 0.002))
+    }
+
+    @Test func markerFrameIsGravityAligned() {
+        let anchor = simd_float4x4.yawTranslation(yaw: 0.5, translation: Vec3(1, -1.4, 2))
+        let (m, jitter) = Calibration.fromMarker(sightings: [anchor, anchor])!
+        #expect(jitter < 0.01)
+        #expect(close(m.transformPoint(Vec3(1, -1.4, 2)), .zero))
+        #expect(close(m.transformDirection(Vec3(0, 1, 0)), Vec3(0, 1, 0)))
+    }
+}
+
+@Suite struct ClockTests {
+    @Test func estimatesOffset() {
+        var c = ClockSync()
+        for i in 0..<30 {
+            let send = Double(i) * 0.5
+            let oneWay = 0.002 + Double(i % 5) * 0.001
+            c.add(.init(macSend: send, deviceTime: send + oneWay - 100, macReceive: send + 2 * oneWay))
+        }
+        #expect(c.isSynced)
+        #expect(abs(c.macTime(forDevice: 50) - 150) < 0.001)
+    }
+}
+
+@Suite struct WireTests {
+    @Test func skeletonFrameRoundTrip() throws {
+        let f = SkeletonFrame(seq: 7, deviceTime: 123.456, pose: tPose(), imagePoints: Array(repeating: SIMD2(0.5, 0.25), count: TrackedJoint.count),
+                              cameraTransform: simd_float4x4.yawTranslation(yaw: 1, translation: Vec3(1, 2, 3)), bodyDetected: true)
+        let g = try SkeletonFrame(decoding: f.encoded())
+        #expect(g.seq == 7 && g.deviceTime == 123.456 && g.bodyDetected)
+        #expect(close(g.pose[.leftHand], f.pose[.leftHand], 1e-6))
+        #expect(close(g.cameraTransform.translation, Vec3(1, 2, 3), 1e-6))
+    }
+
+    @Test func controlMessagesEncode() throws {
+        let m = ControlMessage.startTake(take: "SwordSlash_01")
+        let d = try JSONEncoder().encode(m)
+        if case .startTake(let t) = try JSONDecoder().decode(ControlMessage.self, from: d) { #expect(t == "SwordSlash_01") } else { Issue.record("wrong case") }
+    }
+
+    @Test func cipherRoundTripAndTamper() throws {
+        let k1 = SymmetricKeyFactory.make(), k2 = SymmetricKeyFactory.make()
+        var a = SessionCipher(sendKey: k1, receiveKey: k2)
+        var b = SessionCipher(sendKey: k2, receiveKey: k1)
+        let sealed = try a.seal(Data("hello".utf8))
+        #expect(try b.open(sealed) == Data("hello".utf8))
+        var bad = try a.seal(Data("again".utf8))
+        bad[bad.startIndex] ^= 1
+        #expect(throws: (any Error).self) { try b.open(bad) }
+    }
+
+    @Test func shortCodeIsSixDigits() {
+        let c = Pairing.shortCode(macKey: Data([1, 2, 3]), deviceKey: Data([4, 5, 6]))
+        #expect(c.count == 6 && c.allSatisfy(\.isNumber))
+    }
+}
+
+enum SymmetricKeyFactory { static func make() -> SymmetricKey { SymmetricKey(size: .bits256) } }
+
+@Suite struct ExportTests {
+    /// Builds a short synthetic take (arms waving, a step) and writes sample files to
+    /// build/test-output/ so they can be opened in Blender as a check.
+    func sampleTake() -> ProcessedTake {
+        var frames: [SkeletonFrame] = []
+        for i in 0..<120 {
+            let t = Float(i) / 60
+            var p = tPose(shift: Vec3(0, 0, t * 0.3))
+            let lift = sin(t * 4) * 0.3
+            p[.leftHand] = p[.leftForearm] + simd_quatf(angle: lift, axis: Vec3(0, 0, 1)).act(Vec3(0.26, 0, 0))
+            p[.leftHandMid] = p[.leftHand] + (p[.leftHand] - p[.leftForearm]).normalized * 0.08
+            frames.append(SkeletonFrame(seq: UInt32(i), deviceTime: Double(i) / 60, pose: p,
+                                        imagePoints: Array(repeating: .zero, count: TrackedJoint.count),
+                                        cameraTransform: simd_float4x4.yawTranslation(yaw: 0, translation: Vec3(0, 1.2, 3)), bodyDetected: true))
+        }
+        let track = DeviceTrack(deviceID: "A", frames: frames, clock: .identity, calibration: .uncalibrated("A"))
+        return TakeProcessor.process(tracks: [track], settings: CleanupSettings(), rest: nil)!
+    }
+
+    @Test func glbIsValid() throws {
+        let take = sampleTake()
+        let data = try GLBWriter.data(for: take, name: "A_Test_Wave_01")
+        var r = BinaryReader(data)
+        #expect(try r.u32() == 0x4654_6C67)
+        #expect(try r.u32() == 2)
+        #expect(Int(try r.u32()) == data.count)
+        let jsonLen = Int(try r.u32())
+        _ = try r.u32()
+        let json = try JSONSerialization.jsonObject(with: try r.bytes(jsonLen)) as! [String: Any]
+        #expect((json["nodes"] as! [Any]).count == EffigySkeleton.bones.count + 1)
+        try write(data, "sample.glb")
+        try write(Data(BVHWriter.text(for: take).utf8), "sample.bvh")
+    }
+
+    func write(_ d: Data, _ name: String) throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../build/test-output").standardizedFileURL
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try d.write(to: dir.appendingPathComponent(name))
+    }
+}

@@ -1,0 +1,43 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "display-p3:0.16500,0.17600,0.23100,1.00000",
+      "display-p3:0.04700,0.05100,0.07500,1.00000"
+    ]
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "effigy-joints.svg",
+          "name": "effigy-joints",
+          "opacity": 1
+        },
+        {
+          "image-name": "effigy-figure.svg",
+          "name": "effigy-figure",
+          "opacity": 1
+        },
+        {
+          "image-name": "effigy-sword.svg",
+          "name": "effigy-sword",
+          "opacity": 0.85
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.3
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}

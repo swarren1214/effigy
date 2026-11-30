@@ -1,0 +1,43 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "display-p3:0.98400,0.98400,0.99200,1.00000",
+      "display-p3:0.85100,0.86300,0.89800,1.00000"
+    ]
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "camera-joints.svg",
+          "name": "camera-joints",
+          "opacity": 1
+        },
+        {
+          "image-name": "camera-figure.svg",
+          "name": "camera-figure",
+          "opacity": 1
+        },
+        {
+          "image-name": "camera-lens.svg",
+          "name": "camera-lens",
+          "opacity": 1
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.3
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}

@@ -1,0 +1,217 @@
+import ARKit
+import EffigyKit
+import SceneKit
+import SwiftUI
+
+/// Camera colours, the same four used on the Mac (Cam A–D).
+enum CameraColors {
+    static let all: [Color] = [Color(red: 0.30, green: 0.62, blue: 1.0), Color(red: 1.0, green: 0.62, blue: 0.04),
+                               Color(red: 0.37, green: 0.88, blue: 0.48), Color(red: 0.84, green: 0.55, blue: 1.0)]
+    static func color(_ i: Int) -> Color { all[((i % all.count) + all.count) % all.count] }
+}
+
+struct StreamingView: View {
+    @Environment(CameraModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var hSize
+
+    var body: some View {
+        GeometryReader { geo in
+            let landscape = geo.size.width > geo.size.height
+            ZStack {
+                CameraPreview(session: model.capture.session)
+                    .ignoresSafeArea()
+                SkeletonOverlay(frame: model.lastFrame, color: CameraColors.color(model.colorIndex),
+                                orientation: model.interfaceOrientation)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                FramingGuide(tracked: model.status.bodyTracked)
+                    .padding(.horizontal, landscape ? geo.size.width * 0.3 : 60)
+                    .padding(.vertical, 90)
+                    .allowsHitTesting(false)
+
+                VStack {
+                    topBar
+                    Spacer()
+                }
+                .padding()
+
+                if DeviceInfo.isPad && landscape {
+                    HStack {
+                        Spacer()
+                        statusPanel
+                            .frame(width: 360)
+                            .padding()
+                    }
+                } else {
+                    VStack {
+                        Spacer()
+                        statusPanel.padding(8)
+                    }
+                }
+            }
+            .onAppear { updateOrientation(geo.size) }
+            .onChange(of: geo.size) { _, s in updateOrientation(s) }
+        }
+    }
+
+    private func updateOrientation(_ size: CGSize) {
+        let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+        model.setInterfaceOrientation(scene?.effectiveGeometry.interfaceOrientation ?? (size.width > size.height ? .landscapeRight : .portrait))
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Circle().fill(CameraColors.color(model.colorIndex)).frame(width: 10, height: 10)
+                Text(model.cameraName).fontWeight(.semibold)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .glassEffect(.regular, in: .capsule)
+
+            if let started = model.recordingStarted {
+                HStack(spacing: 8) {
+                    Circle().fill(.white).frame(width: 8, height: 8)
+                    Text(timerInterval: started...Date.distantFuture, countsDown: false)
+                        .monospacedDigit()
+                }
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(.red, in: .capsule)
+                .accessibilityLabel("Recording")
+            }
+            Spacer()
+            Text(model.status.bodyTracked ? "Full body in frame" : "Step into view")
+                .font(.subheadline)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .glassEffect(.regular.tint(model.status.bodyTracked ? .green : .orange), in: .capsule)
+        }
+    }
+
+    private var macName: String {
+        if case .connected(let n) = model.linkState { return n }
+        return "Mac"
+    }
+
+    private var statusPanel: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Streaming to \(macName)").font(.headline)
+                    if let take = model.recordingTake {
+                        Text("Take \(take) · started on the Mac").font(.subheadline).foregroundStyle(.secondary)
+                    } else if let sending = model.sending {
+                        Text("Sending \(sending) to the Mac…").font(.subheadline).foregroundStyle(.secondary)
+                    } else {
+                        Text("Waiting for the Mac to record").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Button("Disconnect", systemImage: "xmark") { model.disconnect() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.glass)
+            }
+            Grid(horizontalSpacing: 12) {
+                GridRow {
+                    stat("Frame rate", "\(Int(model.status.fps)) fps")
+                    stat("Joints", "\(model.status.trackedJoints) of \(TrackedJoint.count)")
+                    stat("Battery", model.status.battery < 0 ? "—" : "\(Int(model.status.battery * 100))%")
+                    stat("Heat", heatText, color: model.status.thermal >= 2 ? .orange : .green)
+                }
+            }
+            if model.calibrating {
+                Label(model.status.markerSeen ? "Floor marker seen" : "Point at the floor marker",
+                      systemImage: model.status.markerSeen ? "checkmark.circle" : "viewfinder")
+                    .font(.subheadline)
+                    .foregroundStyle(model.status.markerSeen ? .green : .orange)
+            }
+            if DeviceInfo.isPad {
+                Text("Keep Effigy Camera full screen. Split View or Stage Manager pauses tracking.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if !model.status.charging {
+                Text("Plug in for long sessions. Recording also saves full video on this phone.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .padding(18)
+        .glassEffect(.regular, in: .rect(cornerRadius: 28))
+    }
+
+    private var heatText: String {
+        switch model.status.thermal {
+        case 0, 1: return "Normal"
+        case 2: return "Warm"
+        default: return "Hot"
+        }
+    }
+
+    private func stat(_ title: String, _ value: String, color: Color = .primary) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.subheadline.weight(.semibold)).foregroundStyle(color)
+        }
+    }
+}
+
+/// Dashed outline showing where the performer's whole body should be.
+struct FramingGuide: View {
+    var tracked: Bool
+    var body: some View {
+        RoundedRectangle(cornerRadius: 28)
+            .strokeBorder(style: StrokeStyle(lineWidth: 2, dash: [8, 10]))
+            .foregroundStyle(.white.opacity(tracked ? 0.18 : 0.4))
+            .accessibilityHidden(true)
+    }
+}
+
+/// Draws the tracked skeleton over the camera image. Points arrive normalised to the oriented
+/// camera image; the preview fills the screen (aspect fill), so map through the same crop.
+struct SkeletonOverlay: View {
+    var frame: SkeletonFrame?
+    var color: Color
+    var orientation: UIInterfaceOrientation
+
+    var body: some View {
+        Canvas { ctx, size in
+            guard let f = frame, f.bodyDetected else { return }
+            // The camera image is 4:3; in portrait it's 3:4.
+            let imgAspect: CGFloat = orientation.isPortrait ? 3.0 / 4.0 : 4.0 / 3.0
+            let viewAspect = size.width / size.height
+            var drawW = size.width, drawH = size.height
+            if viewAspect > imgAspect { drawH = size.width / imgAspect } else { drawW = size.height * imgAspect }
+            let ox = (size.width - drawW) / 2, oy = (size.height - drawH) / 2
+            func pt(_ j: TrackedJoint) -> CGPoint {
+                let p = f.imagePoints[j.index]
+                return CGPoint(x: ox + CGFloat(p.x) * drawW, y: oy + CGFloat(p.y) * drawH)
+            }
+            var path = Path()
+            for (a, b) in TrackedJoint.drawnBones {
+                path.move(to: pt(a))
+                path.addLine(to: pt(b))
+            }
+            ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+            for j in TrackedJoint.allCases where j != .leftEye && j != .rightEye {
+                let p = pt(j)
+                let r: CGFloat = 4
+                ctx.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)),
+                         with: .color(f.pose.tracked[j.index] ? .white : .white.opacity(0.35)))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The live camera feed, rendered by ARKit from the shared session.
+struct CameraPreview: UIViewRepresentable {
+    let session: ARSession
+
+    func makeUIView(context: Context) -> ARSCNView {
+        let view = ARSCNView(frame: .zero)
+        view.session = session
+        view.automaticallyUpdatesLighting = false
+        view.rendersCameraGrain = false
+        view.scene = SCNScene()
+        return view
+    }
+
+    func updateUIView(_ uiView: ARSCNView, context: Context) {}
+}

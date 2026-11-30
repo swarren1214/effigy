@@ -1,0 +1,273 @@
+import AppKit
+import EffigyKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct TakesView: View {
+    @Environment(AppModel.self) private var model
+    @State private var playing = false
+    @State private var timer: Timer?
+
+    var body: some View {
+        HSplitView {
+            List(selection: Binding(get: { model.selectedTake }, set: { model.select($0) })) {
+                ForEach(model.takes, id: \.name) { take in
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text(take.name).fontWeight(.semibold)
+                            Spacer()
+                            Text(String(repeating: "★", count: take.rating)).foregroundStyle(.yellow)
+                        }
+                        Text(subtitle(take)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .tag(take.name)
+                }
+            }
+            .frame(minWidth: 200, idealWidth: 230, maxWidth: 300)
+
+            VStack(spacing: 12) {
+                if let p = model.processed {
+                    ZStack(alignment: .bottom) {
+                        SkeletonView3D(positions: p.frames[safe: model.playhead]?.worldPositions,
+                                       planted: plantedBones(p, model.playhead))
+                        transport(p)
+                            .padding(.bottom, 16)
+                    }
+                    TimelineStrip(take: p, cameras: model.cameras, playhead: model.playhead) { model.playhead = $0 }
+                        .frame(height: 30 + CGFloat(p.coverage.count + 2) * 20)
+                } else if model.processing {
+                    ProgressView("Processing take…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let info = model.selectedTakeInfo, info.status == .failed {
+                    ContentUnavailableView("This take couldn't be solved", systemImage: "figure.stand",
+                                           description: Text(info.note ?? "No body was tracked."))
+                } else {
+                    ContentUnavailableView("No take selected", systemImage: "film.stack",
+                                           description: Text("Record a take on the Live tab, or pick one on the left."))
+                }
+            }
+            .padding(16)
+            .frame(minWidth: 500)
+        }
+        .onDisappear { stop() }
+    }
+
+    private func subtitle(_ t: TakeInfo) -> String {
+        var parts: [String] = []
+        if let d = t.duration { parts.append(String(format: "%.1f s", d)) }
+        parts.append("\(t.devices.count) camera\(t.devices.count == 1 ? "" : "s")")
+        switch t.status {
+        case .processing: parts.append("processing")
+        case .failed: parts.append("failed")
+        default: break
+        }
+        if t.exportedAs != nil { parts.append("in Unreal inbox") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func plantedBones(_ p: ProcessedTake, _ i: Int) -> Set<Int> {
+        var s = Set<Int>()
+        if p.contacts.left.contains(where: { $0.contains(i) }), let b = EffigySkeleton.index(of: "foot_l") { s.insert(b) }
+        if p.contacts.right.contains(where: { $0.contains(i) }), let b = EffigySkeleton.index(of: "foot_r") { s.insert(b) }
+        return s
+    }
+
+    private func transport(_ p: ProcessedTake) -> some View {
+        HStack(spacing: 6) {
+            Button("Previous frame", systemImage: "chevron.left") { step(-1, p) }
+            Button(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill") { playing ? stop() : play(p) }
+                .keyboardShortcut(.space, modifiers: [])
+            Button("Next frame", systemImage: "chevron.right") { step(1, p) }
+            Text(String(format: "%.2f s", Double(model.playhead) / p.fps)).monospacedDigit().padding(.horizontal, 8)
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .glassEffect(.regular, in: .capsule)
+    }
+
+    private func step(_ d: Int, _ p: ProcessedTake) {
+        stop()
+        model.playhead = max(0, min(p.frames.count - 1, model.playhead + d))
+    }
+
+    private func play(_ p: ProcessedTake) {
+        playing = true
+        if model.playhead >= p.frames.count - 1 { model.playhead = 0 }
+        let start = Date(), from = model.playhead
+        timer = Timer.scheduledTimer(withTimeInterval: 1 / 60, repeats: true) { _ in
+            Task { @MainActor in
+                let i = from + Int(Date().timeIntervalSince(start) * p.fps)
+                if i >= p.frames.count { stop(); model.playhead = p.frames.count - 1 } else { model.playhead = i }
+            }
+        }
+    }
+
+    private func stop() {
+        playing = false
+        timer?.invalidate()
+        timer = nil
+    }
+}
+
+/// Per-camera coverage bars, foot contacts and the playhead. Click or drag to scrub.
+struct TimelineStrip: View {
+    var take: ProcessedTake
+    var cameras: [CameraState]
+    var playhead: Int
+    var seek: (Int) -> Void
+
+    var body: some View {
+        let rows: [(String, Color, [Bool])] = coverageRows + [
+            ("Left foot", .green, flags(take.contacts.left)),
+            ("Right foot", .orange, flags(take.contacts.right))
+        ]
+        GeometryReader { geo in
+            let labelW: CGFloat = 92
+            let w = geo.size.width - labelW
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    HStack(spacing: 0) {
+                        Text(row.0).font(.caption).foregroundStyle(.secondary).frame(width: labelW, alignment: .leading)
+                        Canvas { ctx, size in
+                            ctx.fill(Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 3), with: .color(.white.opacity(0.05)))
+                            let n = max(row.2.count, 1)
+                            var start: Int?
+                            for i in 0...row.2.count {
+                                let on = i < row.2.count && row.2[i]
+                                if on, start == nil { start = i }
+                                if !on, let s = start {
+                                    let x0 = CGFloat(s) / CGFloat(n) * size.width, x1 = CGFloat(i) / CGFloat(n) * size.width
+                                    ctx.fill(Path(roundedRect: CGRect(x: x0, y: 2, width: max(1, x1 - x0), height: size.height - 4), cornerRadius: 2), with: .color(row.1))
+                                    start = nil
+                                }
+                            }
+                        }
+                        .frame(height: 14)
+                    }
+                }
+                HStack(spacing: 0) {
+                    Spacer().frame(width: labelW)
+                    Text("0 s").font(.caption2).foregroundStyle(.secondary)
+                    Spacer()
+                    Text(String(format: "%.1f s", take.duration)).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                let x = labelW + CGFloat(playhead) / CGFloat(max(1, take.frames.count - 1)) * w
+                Rectangle().fill(.white).frame(width: 2).offset(x: x - 1).allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+                let f = (v.location.x - labelW) / max(w, 1)
+                seek(max(0, min(take.frames.count - 1, Int(f * CGFloat(take.frames.count - 1)))))
+            })
+        }
+        .padding(12)
+        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        .accessibilityLabel("Timeline")
+    }
+
+    private var coverageRows: [(String, Color, [Bool])] {
+        take.coverage.keys.sorted().map { id in
+            let cam = cameras.first { $0.id == id }
+            return (cam?.name ?? "Camera", CameraColors.color(cam?.colorIndex ?? 0), take.coverage[id] ?? [])
+        }
+    }
+
+    private func flags(_ ranges: [ClosedRange<Int>]) -> [Bool] {
+        var f = [Bool](repeating: false, count: take.frames.count)
+        for r in ranges { for i in r where i < f.count { f[i] = true } }
+        return f
+    }
+}
+
+struct TakeInspector: View {
+    @Environment(AppModel.self) private var model
+    @State private var format: ExportFormat = .glb
+
+    var body: some View {
+        if let info = model.selectedTakeInfo {
+            Form {
+                Section("Take") {
+                    LabeledContent("Name", value: info.name)
+                    Picker("Rating", selection: Binding(get: { info.rating }, set: { model.setRating($0) })) {
+                        Text("—").tag(0)
+                        ForEach(1...3, id: \.self) { Text(String(repeating: "★", count: $0)).tag($0) }
+                    }
+                }
+                Section("Cleanup") {
+                    cleanupToggle("Smoothing", \.smoothing, slider: \.smoothingStrength)
+                    cleanupToggle("Foot locking", \.footLocking, slider: \.footLockStrength)
+                    cleanupToggle("Floor snap", \.floorSnap)
+                    cleanupToggle("Root motion", \.rootMotion)
+                    LabeledContent("Bone lengths", value: model.performer == nil ? "Measured from this take" : "From the T-pose")
+                }
+                Section("Quality") {
+                    if let q = info.quality {
+                        LabeledContent("Bone stretch before solve", value: String(format: "%.1f cm", q.boneStretchCM))
+                        LabeledContent("Foot slide while planted", value: String(format: "%.1f cm/s", q.footSlideCMPerSecond))
+                        LabeledContent("Side swaps dropped", value: "\(q.swapsDropped)")
+                    } else {
+                        Text(model.processing ? "Measuring…" : "—").foregroundStyle(.secondary)
+                    }
+                }
+                Section("Export") {
+                    LabeledContent("Asset name", value: model.assetName(for: info.name))
+                    Button("Send to Unreal Inbox") { model.sendSelectedToUnreal() }
+                        .buttonStyle(.glassProminent)
+                        .disabled(model.processed == nil || model.settings.unrealProjectPath.isEmpty)
+                    if model.settings.unrealProjectPath.isEmpty {
+                        SettingsLink { Text("Choose your Unreal project in Settings") }
+                    }
+                    Picker("Format", selection: $format) {
+                        ForEach(ExportFormat.allCases) { Text($0.title).tag($0) }
+                    }
+                    Button("Export File…") { exportFile(info) }
+                        .disabled(model.processed == nil)
+                    if let msg = model.lastExport {
+                        Text(msg).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+        } else {
+            ContentUnavailableView("No take selected", systemImage: "slider.horizontal.3")
+        }
+    }
+
+    private func cleanupToggle(_ title: String, _ key: WritableKeyPath<CleanupSettings, Bool>,
+                               slider: WritableKeyPath<CleanupSettings, Float>? = nil) -> some View {
+        let info = model.selectedTakeInfo
+        let on = info?.cleanup[keyPath: key] ?? false
+        return VStack(alignment: .leading) {
+            Toggle(title, isOn: Binding(get: { on }, set: { v in
+                guard var c = model.selectedTakeInfo?.cleanup else { return }
+                c[keyPath: key] = v
+                model.updateCleanup(c)
+            }))
+            if let slider, on {
+                Slider(value: Binding(get: { Double(info?.cleanup[keyPath: slider] ?? 0.5) }, set: { v in
+                    guard var c = model.selectedTakeInfo?.cleanup else { return }
+                    c[keyPath: slider] = Float(v)
+                    model.updateCleanup(c)
+                }), in: 0...1) {
+                    Text("\(title) strength")
+                }
+                .labelsHidden()
+            }
+        }
+    }
+
+    private func exportFile(_ info: TakeInfo) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = model.assetName(for: info.name) + "." + format.fileExtension
+        if let type = UTType(filenameExtension: format.fileExtension) { panel.allowedContentTypes = [type] }
+        if panel.runModal() == .OK, let url = panel.url {
+            model.exportSelected(to: url, format: format)
+        }
+    }
+}
+
+extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
+}
