@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 import PackageDescription
 
 // EffigyKit: everything the Mac app and the camera app share — the wire protocol, pairing,
