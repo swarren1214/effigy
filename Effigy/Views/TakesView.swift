@@ -202,6 +202,20 @@ struct TakeInspector: View {
                     cleanupToggle("Root motion", \.rootMotion)
                     LabeledContent("Bone lengths", value: model.performer == nil ? "Measured from this take" : "From the T-pose")
                 }
+                Section("Final pass") {
+                    if let p = model.finalPassProgress[info.name] {
+                        ProgressView("Checking every frame with Vision…", value: p)
+                    } else {
+                        if let note = info.finalPassNote { Text(note).font(.callout) }
+                        Button(info.finalPassDone == true ? "Run Final Pass Again" : "Run Final Pass") { model.runFinalPass(info.name) }
+                    }
+                    if info.audioFile != nil {
+                        LabeledContent("Dialogue", value: "Recorded on the Mac")
+                    }
+                    if let slate = info.faceSlate {
+                        LabeledContent("Live Link Face", value: "\(slate), take \(info.faceTake ?? 1)")
+                    }
+                }
                 Section("Quality") {
                     if let q = info.quality {
                         LabeledContent("Bone stretch before solve", value: String(format: "%.1f cm", q.boneStretchCM))

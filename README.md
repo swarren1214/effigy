@@ -7,7 +7,7 @@ ARKit and stream to a Mac, which fuses them into one skeleton and sends animatio
 - **Effigy Camera** (iPhone and iPad, one universal app) — body tracking, streaming, local recording.
 - **EffigyKit** (Swift package) — everything shared: protocol, pairing, fusion, solver, exporters.
 
-Plan: see "Effigy — Implementation Plan" (Claude doc). This build covers Phases 1 and 2.
+Plan: see "Effigy — Implementation Plan" (Claude doc). This build covers Phases 1–4.
 
 ## Build
 
@@ -28,6 +28,30 @@ Requires Xcode 26+, macOS 26+, iOS 26+, and a device with an A12 chip or newer f
 5. **Takes:** review, adjust cleanup, then **Send to Unreal Inbox** (choose the project in
    Settings first) or **Export File…**.
 6. In Unreal: Tools → Execute Python Script… → `<Project>/Effigy/import_effigy.py`.
+
+## Phase 3: Live Link, face and audio
+
+- **Live Link:** Settings → Unreal → *Install Live Link Plugin in Project* writes
+  `Plugins/EffigyLiveLink` into your project. Reopen the project (Unreal rebuilds the plugin with
+  Xcode once), then Window → Live Link → + Source → **Effigy**. Turn on *Stream the skeleton to
+  Unreal*. The subject uses the Effigy skeleton: drive a mesh imported from an Effigy take with a
+  Live Link Pose node, and put it on a MetaHuman with Retarget Pose From Mesh.
+- **Live Link Face:** Settings → Face & Audio. Enter the face device's IP and OSC port (shown in
+  Live Link Face's OSC settings). Record in Effigy starts and stops the face recording with the
+  take's slate and number. Epic doesn't fully document the OSC commands, so they're editable.
+  Set Live Link Face's timecode to NTP so the face lines up.
+- **Dialogue:** a WAV per take from the chosen Mac input, with a level meter and clip warning.
+- **Sequences:** Send to Unreal Inbox also sends the WAV and a sidecar; `import_effigy.py`
+  builds `LS_<Asset>` with the body animation and the dialogue lined up. Add the processed face
+  to that Sequence after MetaHuman Animator runs.
+
+## Phase 4: final pass
+
+When every camera's full recording has arrived, Effigy runs Apple's Vision 3D body pose over
+each camera's video, fits it onto ARKit's joints frame by frame, fills joints ARKit lost, and
+writes `<Cam>.final.joints`. Processing always uses the best file: final, then the phone's own,
+then the live stream. Run it by hand from the take inspector, or turn off the automatic run in
+Settings → General.
 
 ## Output
 

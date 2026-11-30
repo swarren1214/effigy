@@ -45,6 +45,17 @@ public struct TakeInfo: Codable, Sendable, Equatable {
     public var duration: Double?
     public var exportedAs: String?
     public var note: String?
+    /// Dialogue recorded on the Mac (file name in the take folder) and when it started (Mac clock).
+    public var audioFile: String?
+    public var audioStartMac: Double?
+    /// The Live Link Face slate and take started with this take, if a face device was used.
+    public var faceSlate: String?
+    public var faceTake: Int?
+    /// Wall-clock start, for lining up with Live Link Face's NTP timecode.
+    public var wallClockStart: Date?
+    /// Set once the final-quality pass (full recordings + Vision second opinion) has run.
+    public var finalPassDone: Bool?
+    public var finalPassNote: String?
 
     public init(name: String, createdAt: Date, macStartTime: Double, devices: [TakeDevice]) {
         self.name = name; self.createdAt = createdAt; self.macStartTime = macStartTime; self.devices = devices

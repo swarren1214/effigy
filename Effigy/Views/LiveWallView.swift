@@ -162,6 +162,15 @@ struct LiveInspector: View {
                     ForEach(notes, id: \.self) { Text($0).foregroundStyle(.orange) }
                 }
             }
+            Section("Dialogue and face") {
+                if model.settings.audioEnabled {
+                    AudioMeter(level: model.audioLevel)
+                } else {
+                    LabeledContent("Dialogue mic", value: "Off")
+                }
+                LabeledContent("Live Link Face", value: model.settings.faceEnabled ? (model.settings.faceHost.isEmpty ? "No address" : model.settings.faceHost) : "Off")
+                LabeledContent("Live Link to Unreal", value: model.settings.liveLinkEnabled ? "\(model.settings.liveLinkHost):\(model.settings.liveLinkPort)" : "Off")
+            }
             Section {
                 LabeledContent("Performer", value: model.settings.characterName)
                 LabeledContent("Bone lengths", value: model.performer == nil ? "From each take" : "From T-pose")

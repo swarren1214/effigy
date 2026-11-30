@@ -27,6 +27,8 @@ final class LiveEngine: @unchecked Sendable {
     var onCameraFrame: (@Sendable (String, SkeletonFrame) -> Void)?
 
     private let fusion = LiveFusion()
+    private let liveLink = LiveLinkSender()
+    private var liveLinkOn = false
     private var writers: [String: JointsFileWriter] = [:]
     private var lastPublish: Double = 0
     private var lastCameraPublish: [String: Double] = [:]
@@ -38,6 +40,14 @@ final class LiveEngine: @unchecked Sendable {
         queue.async {
             self.fusion.calibrations = calibrations
             self.fusion.rest = rest
+        }
+    }
+
+    /// Turns the Unreal Live Link stream on or off.
+    func configureLiveLink(enabled: Bool, host: String, port: Int, subject: String) {
+        queue.async {
+            self.liveLinkOn = enabled
+            self.liveLink.configure(host: enabled ? host : "", port: UInt16(clamping: port), subject: subject)
         }
     }
 
@@ -69,6 +79,7 @@ final class LiveEngine: @unchecked Sendable {
         }
         guard let out = fusion.add(frame, device: device, macTime: macTime) else { return }
         if collecting { collectedFused.append(out.pose) }
+        if liveLinkOn, let rest = fusion.rest { liveLink.send(out.frame, rest: rest, now: now) }
         if now - lastPublish > 1.0 / 30 {
             lastPublish = now
             onPublish?(Published(pose: out.pose, frame: out.frame, confidence: out.confidence, rejected: out.rejected,

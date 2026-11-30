@@ -6,9 +6,43 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        TabView {
+            Tab("General", systemImage: "gearshape") { general }
+            Tab("Unreal", systemImage: "cube") { unreal }
+            Tab("Face & Audio", systemImage: "waveform") { faceAudio }
+        }
+        .frame(width: 560, height: 520)
+        .onChange(of: model.settings) { old, new in
+            let audioChanged = old.audioEnabled != new.audioEnabled || old.audioDeviceUID != new.audioDeviceUID
+            model.saveSettings(restartAudio: audioChanged)
+        }
+    }
+
+    private var general: some View {
         @Bindable var model = model
-        Form {
-            Section("Unreal") {
+        return Form {
+            Section("Cameras") {
+                Stepper("Preview: \(model.settings.previewFPS) fps", value: $model.settings.previewFPS, in: 0...30, step: 2)
+                Text("Lower preview rates leave more Wi-Fi for skeleton data. 0 turns previews off.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Final pass") {
+                Toggle("Run automatically when a camera's recording arrives", isOn: $model.settings.finalPassAutomatically)
+                Text("Uses each camera's full video and Apple's Vision body pose to fill joints ARKit lost. Takes a minute or two per take.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Files") {
+                LabeledContent("Sessions", value: SessionStore.root.path)
+                Button("Show in Finder") { NSWorkspace.shared.open(SessionStore.root) }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var unreal: some View {
+        @Bindable var model = model
+        return Form {
+            Section("Project") {
                 LabeledContent("Project") {
                     HStack {
                         Text(model.settings.unrealProjectPath.isEmpty ? "Not chosen" : model.settings.unrealProjectPath)
@@ -22,19 +56,52 @@ struct SettingsView: View {
                 Text("Exports are named A_<Character>_<Take>, for example A_\(model.settings.characterName)_SwordSlash_03.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Cameras") {
-                Stepper("Preview: \(model.settings.previewFPS) fps", value: $model.settings.previewFPS, in: 0...30, step: 2)
-                Text("Lower preview rates leave more Wi-Fi for skeleton data. 0 turns previews off.")
+            Section("Live Link") {
+                Toggle("Stream the skeleton to Unreal", isOn: $model.settings.liveLinkEnabled)
+                TextField("Unreal machine", text: $model.settings.liveLinkHost)
+                TextField("Port", value: $model.settings.liveLinkPort, format: .number.grouping(.never))
+                TextField("Subject name", text: $model.settings.liveLinkSubject)
+                Button("Install Live Link Plugin in Project") { model.installLiveLinkPlugin() }
+                    .disabled(model.settings.unrealProjectPath.isEmpty)
+                if let msg = model.pluginMessage {
+                    Text(msg).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                Text("In Unreal: Window → Live Link → + Source → Effigy. Use 127.0.0.1 when Unreal runs on this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Files") {
-                LabeledContent("Sessions", value: SessionStore.root.path)
-                Button("Show in Finder") { NSWorkspace.shared.open(SessionStore.root) }
             }
         }
         .formStyle(.grouped)
-        .frame(width: 520)
-        .onChange(of: model.settings) { _, _ in model.saveSettings() }
+    }
+
+    private var faceAudio: some View {
+        @Bindable var model = model
+        return Form {
+            Section("Dialogue mic") {
+                Toggle("Record dialogue with every take", isOn: $model.settings.audioEnabled)
+                Picker("Input", selection: $model.settings.audioDeviceUID) {
+                    Text("System default").tag("")
+                    ForEach(model.audioInputs) { Text($0.name).tag($0.id) }
+                }
+                .disabled(!model.settings.audioEnabled)
+                AudioMeter(level: model.audioLevel)
+                if let err = model.audioError {
+                    Text(err).font(.caption).foregroundStyle(.orange)
+                }
+            }
+            Section("Live Link Face") {
+                Toggle("Start Live Link Face recording with each take", isOn: $model.settings.faceEnabled)
+                TextField("Face device IP address", text: $model.settings.faceHost)
+                TextField("OSC port", value: $model.settings.facePort, format: .number.grouping(.never))
+                TextField("Start command", text: $model.settings.faceStartAddress)
+                TextField("Stop command", text: $model.settings.faceStopAddress)
+                if let reply = model.faceReply {
+                    LabeledContent("Last reply", value: reply)
+                }
+                Text("Turn on the OSC server in Live Link Face's settings; it shows the IP and port. Set its timecode to NTP so the face lines up with the body. If recording doesn't start, check the command names for your app version.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
     }
 
     private func chooseProject() {
@@ -44,7 +111,25 @@ struct SettingsView: View {
         panel.canChooseDirectories = false
         if panel.runModal() == .OK, let url = panel.url {
             model.settings.unrealProjectPath = url.path
-            model.saveSettings()
         }
+    }
+}
+
+/// Level meter for the dialogue mic (−60…0 dBFS), red when it clips.
+struct AudioMeter: View {
+    var level: AudioCapture.Level?
+
+    var body: some View {
+        let peak = level.map { Double(max(0, min(1, ($0.peakDB + 60) / 60))) } ?? 0
+        let rms = level.map { Double(max(0, min(1, ($0.rmsDB + 60) / 60))) } ?? 0
+        VStack(alignment: .leading, spacing: 4) {
+            Gauge(value: rms) { Text("Level") }
+                .gaugeStyle(.accessoryLinearCapacity)
+                .tint(level?.clipping == true ? .red : (peak > 0.9 ? .orange : .green))
+            Text(level.map { $0.clipping ? "Clipping — turn the input gain down" : String(format: "Peak %.0f dB", $0.peakDB) } ?? "No signal")
+                .font(.caption)
+                .foregroundStyle(level?.clipping == true ? .red : .secondary)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

@@ -60,12 +60,26 @@ final class AppModel {
     var playhead = 0
     var lastExport: String?
 
+    // Phase 3: audio, Live Link Face, Live Link
+    var audioLevel: AudioCapture.Level?
+    var audioInputs: [AudioCapture.InputDevice] = []
+    var audioError: String?
+    var faceReply: String?
+    var pluginMessage: String?
+
+    // Phase 4: final pass per take (0…1 while running)
+    var finalPassProgress: [String: Double] = [:]
+
     let calibration = CalibrationController()
 
     nonisolated let engine = LiveEngine()
     private let hub: DeviceHub
     @ObservationIgnored private var recordingStartMac: Double = 0
     @ObservationIgnored private var processTask: Task<Void, Never>?
+    @ObservationIgnored private let audio = AudioCapture()
+    @ObservationIgnored private let face = FaceDeviceController()
+    /// Files each device still owes for a take ("take|device" → file names).
+    @ObservationIgnored private var pendingFiles: [String: Set<String>] = [:]
 
     init() {
         let s = AppSettings.load()
@@ -93,6 +107,27 @@ final class AppModel {
             }
         }
         hub.start()
+
+        audio.onLevel = { [weak self] l in Task { @MainActor in self?.audioLevel = l } }
+        face.onReply = { [weak self] r in Task { @MainActor in self?.faceReply = r } }
+        audioInputs = AudioCapture.inputDevices()
+        applySettings(restartAudio: true)
+    }
+
+    /// Pushes settings out to the audio input, Live Link stream and face device.
+    func applySettings(restartAudio: Bool = false) {
+        engine.configureLiveLink(enabled: settings.liveLinkEnabled, host: settings.liveLinkHost,
+                                 port: settings.liveLinkPort, subject: settings.liveLinkSubject)
+        face.configure(host: settings.faceEnabled ? settings.faceHost : "", port: UInt16(clamping: settings.facePort))
+        if restartAudio {
+            if settings.audioEnabled {
+                audio.start(deviceUID: settings.audioDeviceUID)
+            } else {
+                audio.stop()
+                audioLevel = nil
+            }
+            audioError = audio.lastError
+        }
     }
 
     static func defaultSessionName() -> String {
@@ -133,9 +168,19 @@ final class AppModel {
         for cam in cameras where cam.connected { assign(cam.id) }
     }
 
-    func saveSettings() {
+    func saveSettings(restartAudio: Bool = false) {
         settings.save()
         hub.broadcast(.setPreview(fps: settings.previewFPS, maxWidth: 640))
+        applySettings(restartAudio: restartAudio)
+    }
+
+    func installLiveLinkPlugin() {
+        do {
+            let url = try UnrealPlugin.install(projectPath: settings.unrealProjectPath)
+            pluginMessage = "Installed in \(url.path). Reopen the project in Unreal and let it rebuild, then add the Effigy source in Window → Live Link."
+        } catch {
+            pluginMessage = error.localizedDescription
+        }
     }
 
     func setCalibrations(_ c: [String: DeviceCalibration]) {
@@ -189,12 +234,19 @@ final class AppModel {
             update(id) { $0.status = s; $0.clockUncertaintyMS = unc }
         case .marker(let id, let m):
             calibration.markerSighting(m, device: id)
-        case .takeFinished(let id, let take, _):
+        case .takeFinished(let id, let take, let files):
             // Archive the phone's full-quality video and joints next to the take.
             hub.link(id)?.receiveFolder = SessionStore.takeFolder(session.name, take)
+            pendingFiles["\(take)|\(id)"] = Set(files.map(\.file))
             hub.send(.sendFiles(take: take), to: id)
-        case .fileReceived:
-            break
+        case .fileReceived(let id, let take, let file):
+            let key = "\(take)|\(id)"
+            pendingFiles[key]?.remove(file)
+            if pendingFiles[key]?.isEmpty == true {
+                pendingFiles[key] = nil
+                let stillWaiting = pendingFiles.keys.contains { $0.hasPrefix(take + "|") }
+                if !stillWaiting, settings.finalPassAutomatically { runFinalPass(take) }
+            }
         case .listenerFailed(let reason):
             banner = "Effigy can't listen for cameras: \(reason)"
         case .skeleton, .preview:
@@ -283,7 +335,18 @@ final class AppModel {
         for c in cams { files[c.id] = folder.appendingPathComponent(fileStem(c) + ".live.joints") }
         engine.startRecording(files: files)
         recordingStartMac = monotonicNow()
-        let info = TakeInfo(name: name, createdAt: Date(), macStartTime: recordingStartMac, devices: [])
+        var info = TakeInfo(name: name, createdAt: Date(), macStartTime: recordingStartMac, devices: [])
+        info.wallClockStart = Date()
+        if settings.audioEnabled, audio.running {
+            audio.beginFile(folder.appendingPathComponent("Dialogue.wav"))
+            info.audioFile = "Dialogue.wav"
+        }
+        if settings.faceEnabled, face.isConfigured {
+            let (slate, number) = Self.slateAndTake(name)
+            face.send(settings.faceStartAddress, [.string(slate), .int(Int32(number))])
+            info.faceSlate = slate
+            info.faceTake = number
+        }
         SessionStore.save(info, session: session.name)
         recordingTake = name
         recordingStartedAt = Date()
@@ -293,6 +356,8 @@ final class AppModel {
     func stopRecording() {
         guard let name = recordingTake else { return }
         hub.broadcast(.stopTake)
+        let audioStart = audio.finishFile()
+        if settings.faceEnabled, face.isConfigured { face.send(settings.faceStopAddress) }
         recordingTake = nil
         recordingStartedAt = nil
         let cams = connectedCameras
@@ -310,6 +375,8 @@ final class AppModel {
                     ?? TakeInfo(name: name, createdAt: Date(), macStartTime: startMac, devices: [])
                 info.devices = devices
                 info.macStopTime = monotonicNow()
+                info.audioStartMac = audioStart
+                if audioStart == nil { info.audioFile = nil }
                 info.status = .processing
                 SessionStore.save(info, session: sessionName)
                 self.takes = SessionStore.takes(sessionName)
@@ -321,6 +388,75 @@ final class AppModel {
     }
 
     private func fileStem(_ c: CameraState) -> String { c.name.replacingOccurrences(of: " ", with: "") }
+
+    /// "SwordSlash_03" → ("SwordSlash", 3) for Live Link Face's slate and take.
+    static func slateAndTake(_ name: String) -> (String, Int) {
+        if let r = name.range(of: #"_(\d+)$"#, options: .regularExpression), let n = Int(name[r].dropFirst()) {
+            return (String(name[..<r.lowerBound]), n)
+        }
+        return (name, 1)
+    }
+
+    /// The best recording of one device in a take: the final-pass file, then the phone's own
+    /// file, then what the Mac recorded live.
+    nonisolated static func bestJoints(in folder: URL, device: TakeDevice) -> URL? {
+        let stem = device.cameraName.replacingOccurrences(of: " ", with: "")
+        let fm = FileManager.default
+        for name in ["\(stem).final.joints", "\(stem).joints"] + device.files {
+            let url = folder.appendingPathComponent(name)
+            if fm.fileExists(atPath: url.path) { return url }
+        }
+        return nil
+    }
+
+    // MARK: Final pass (Phase 4)
+
+    /// Runs Vision's 3D body pose over each camera's full recording to fill joints ARKit lost,
+    /// then reprocesses the take.
+    func runFinalPass(_ take: String) {
+        guard finalPassProgress[take] == nil else { return }
+        let folder = SessionStore.takeFolder(session.name, take)
+        guard let info = SessionStore.read(TakeInfo.self, folder.appendingPathComponent("take.json")) else { return }
+        finalPassProgress[take] = 0
+        let devices = info.devices
+        Task { [weak self] in
+            var checked = 0, improved = 0, filled = 0, missing: [String] = []
+            for (k, d) in devices.enumerated() {
+                let stem = d.cameraName.replacingOccurrences(of: " ", with: "")
+                let video = folder.appendingPathComponent("\(stem).mov")
+                let phone = folder.appendingPathComponent("\(stem).joints")
+                let source = FileManager.default.fileExists(atPath: phone.path) ? phone
+                    : folder.appendingPathComponent(d.files.first ?? "")
+                guard FileManager.default.fileExists(atPath: video.path), FileManager.default.fileExists(atPath: source.path) else {
+                    missing.append(d.cameraName)
+                    continue
+                }
+                let count = Double(devices.count)
+                do {
+                    let r = try await VisionPass.run(video: video, joints: source,
+                                                     output: folder.appendingPathComponent("\(stem).final.joints")) { p in
+                        Task { @MainActor in self?.finalPassProgress[take] = (Double(k) + p) / count }
+                    }
+                    checked += r.framesChecked; improved += r.framesImproved; filled += r.jointsFilled
+                } catch {
+                    missing.append("\(d.cameraName) (\(error.localizedDescription))")
+                }
+            }
+            var note = checked == 0 ? "ARKit tracked every joint; nothing to fill."
+                : "Filled \(filled) joints in \(improved) of \(checked) frames where ARKit lost track."
+            if !missing.isEmpty { note += " Skipped: \(missing.joined(separator: ", "))." }
+            let finalNote = note
+            await MainActor.run {
+                guard let self else { return }
+                self.finalPassProgress[take] = nil
+                var updated = SessionStore.read(TakeInfo.self, folder.appendingPathComponent("take.json")) ?? info
+                updated.finalPassDone = true
+                updated.finalPassNote = finalNote
+                self.save(updated)
+                if self.selectedTake == take { self.process(take) }
+            }
+        }
+    }
 
     // MARK: Takes
 
@@ -368,8 +504,8 @@ final class AppModel {
             }
             let result: ProcessedTake? = await Task.detached(priority: .userInitiated) {
                 let tracks: [DeviceTrack] = info.devices.compactMap { d in
-                    guard let file = d.files.first,
-                          let frames = try? JointsFile.read(folder.appendingPathComponent(file)) else { return nil }
+                    guard let url = AppModel.bestJoints(in: folder, device: d),
+                          let frames = try? JointsFile.read(url) else { return nil }
                     return DeviceTrack(deviceID: d.deviceID, frames: frames, clock: d.clock,
                                        calibration: cals[d.deviceID] ?? .uncalibrated(d.deviceID))
                 }
@@ -404,8 +540,14 @@ final class AppModel {
     func sendSelectedToUnreal() {
         guard let p = processed, let take = selectedTake else { return }
         do {
+            let info = selectedTakeInfo
+            var extras = UnrealInbox.Extras(faceSlate: info?.faceSlate, faceTake: info?.faceTake, wallClockStart: info?.wallClockStart)
+            if let file = info?.audioFile, let start = info?.audioStartMac {
+                extras.audio = SessionStore.takeFolder(session.name, take).appendingPathComponent(file)
+                extras.audioOffset = start - p.startMacTime
+            }
             let url = try UnrealInbox.send(p, assetName: assetName(for: take), session: session.name,
-                                           projectPath: settings.unrealProjectPath)
+                                           projectPath: settings.unrealProjectPath, extras: extras)
             lastExport = "Sent to \(url.deletingLastPathComponent().path). In Unreal run Effigy/import_effigy.py."
             if var info = selectedTakeInfo { info.exportedAs = url.lastPathComponent; save(info) }
         } catch {

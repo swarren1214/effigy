@@ -23,6 +23,8 @@ public struct ProcessedTake: Sendable {
     public var quality: QualityReport
     /// Per device, the share of output frames it contributed to (for the timeline's coverage bars).
     public var coverage: [String: [Bool]]
+    /// Mac-clock time of output frame 0 (to line up audio).
+    public var startMacTime: Double
     public var duration: Double { Double(max(0, poses.count - 1)) / fps }
 }
 
@@ -91,7 +93,7 @@ public enum TakeProcessor {
                                     footSlideCMPerSecond: Cleanup.footSlide(solved, contacts: contacts, fps: fps),
                                     swapsDropped: swaps)
         return ProcessedTake(fps: fps, poses: poses, frames: solved, rest: restSkeleton, contacts: contacts,
-                             quality: quality, coverage: coverage)
+                             quality: quality, coverage: coverage, startMacTime: trimStart)
     }
 
     /// Linear interpolation between the two frames around time `t`. Nil in gaps over 0.1 s or

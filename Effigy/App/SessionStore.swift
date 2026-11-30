@@ -9,6 +9,53 @@ struct AppSettings: Codable, Equatable {
     var exportFormat: ExportFormat = .glb
     var lastSession: String?
 
+    // Live Link (Phase 3)
+    var liveLinkEnabled = false
+    var liveLinkHost = "127.0.0.1"
+    var liveLinkPort = 54_321
+    var liveLinkSubject = "Effigy"
+
+    // Live Link Face (Phase 3)
+    var faceEnabled = false
+    var faceHost = ""
+    var facePort = 8000
+    var faceStartAddress = "/RecordStart"
+    var faceStopAddress = "/RecordStop"
+
+    // Dialogue audio (Phase 3)
+    var audioEnabled = true
+    var audioDeviceUID = ""
+
+    // Final pass (Phase 4)
+    var finalPassAutomatically = true
+
+    init() {}
+
+    /// Tolerant decoding: settings saved by an older version keep their values and pick up
+    /// defaults for anything new.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func v<T: Decodable>(_ k: CodingKeys, _ d: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? d }
+        let d = AppSettings()
+        unrealProjectPath = v(.unrealProjectPath, d.unrealProjectPath)
+        characterName = v(.characterName, d.characterName)
+        previewFPS = v(.previewFPS, d.previewFPS)
+        exportFormat = v(.exportFormat, d.exportFormat)
+        lastSession = (try? c.decodeIfPresent(String.self, forKey: .lastSession)) ?? nil
+        liveLinkEnabled = v(.liveLinkEnabled, d.liveLinkEnabled)
+        liveLinkHost = v(.liveLinkHost, d.liveLinkHost)
+        liveLinkPort = v(.liveLinkPort, d.liveLinkPort)
+        liveLinkSubject = v(.liveLinkSubject, d.liveLinkSubject)
+        faceEnabled = v(.faceEnabled, d.faceEnabled)
+        faceHost = v(.faceHost, d.faceHost)
+        facePort = v(.facePort, d.facePort)
+        faceStartAddress = v(.faceStartAddress, d.faceStartAddress)
+        faceStopAddress = v(.faceStopAddress, d.faceStopAddress)
+        audioEnabled = v(.audioEnabled, d.audioEnabled)
+        audioDeviceUID = v(.audioDeviceUID, d.audioDeviceUID)
+        finalPassAutomatically = v(.finalPassAutomatically, d.finalPassAutomatically)
+    }
+
     static var folder: URL {
         let url = URL.applicationSupportDirectory.appendingPathComponent("Effigy", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

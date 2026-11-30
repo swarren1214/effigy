@@ -217,3 +217,59 @@ enum SymmetricKeyFactory { static func make() -> SymmetricKey { SymmetricKey(siz
         try d.write(to: dir.appendingPathComponent(name))
     }
 }
+
+@Suite struct Phase3And4Tests {
+    @Test func unrealBasisChange() {
+        // Effigy forward (+Z) is Unreal forward (+X); Effigy up (+Y) is Unreal up (+Z); metres → cm.
+        #expect(close(LiveLinkPacket.toUnreal(Vec3(0, 0, 1)), Vec3(100, 0, 0)))
+        #expect(close(LiveLinkPacket.toUnreal(Vec3(0, 1, 0)), Vec3(0, 0, 100)))
+        // A 90° turn to the character's left in Effigy is a turn to the left in Unreal too.
+        let q = simd_quatf(angle: .pi / 2, axis: Vec3(0, 1, 0))
+        let fwd = q.act(Vec3(0, 0, 1))
+        let ue = LiveLinkPacket.toUnreal(q).act(LiveLinkPacket.toUnreal(Vec3(0, 0, 1)))
+        #expect(close(ue, LiveLinkPacket.toUnreal(fwd), 1e-3))
+    }
+
+    @Test func liveLinkPacketsHaveHeader() {
+        let s = LiveLinkPacket.skeleton(subject: "Effigy")
+        #expect(Array(s.prefix(4)) == Array("EFLL".utf8))
+        let rest = SkeletonSolver.measureRest(from: [tPose()])
+        let f = SkeletonSolver.solve(pose: tPose(), rest: rest, rootMotion: false, previous: nil)
+        let d = LiveLinkPacket.frame(subject: "Effigy", sequence: 1, seconds: 2, frame: f, rest: rest)
+        // header 4+2+1+1+6, seq 4, time 8, count 2, 26 bones × 28 bytes
+        #expect(d.count == 14 + 4 + 8 + 2 + EffigySkeleton.bones.count * 28)
+    }
+
+    @Test func oscRoundTrip() {
+        let m = OSC.message("/RecordStart", [.string("SwordSlash"), .int(3)])
+        #expect(m.count % 4 == 0)
+        let p = OSC.parse(m)
+        #expect(p?.address == "/RecordStart")
+        #expect(p?.strings == ["SwordSlash"])
+    }
+
+    @Test func rigidFitRecoversTransform() {
+        let pts = [Vec3(0, 0, 0), Vec3(1, 0, 0), Vec3(0, 1, 0), Vec3(0, 0, 1), Vec3(0.3, 0.7, -0.2)]
+        let q = simd_quatf(angle: 0.8, axis: Vec3(0.2, 1, 0.3).normalized)
+        let t = Vec3(0.5, -1, 2)
+        let moved = pts.map { q.act($0) + t }
+        let fit = RigidFit.fit(from: pts, to: moved)!
+        #expect(fit.rmsMetres < 1e-4)
+        #expect(close(fit.apply(Vec3(2, 2, 2)), q.act(Vec3(2, 2, 2)) + t, 1e-3))
+    }
+
+    @Test func secondOpinionFillsLostJoints() {
+        var arkit = tPose()
+        arkit.tracked[TrackedJoint.leftHand.index] = false
+        arkit[.leftHand] = Vec3(9, 9, 9)                 // garbage where ARKit lost it
+        // Vision's view: same body, different frame of reference.
+        let q = simd_quatf(angle: 1.1, axis: Vec3(0, 1, 0))
+        var other: [TrackedJoint: Vec3] = [:]
+        for j in [TrackedJoint.hips, .spine4, .neck1, .leftArm, .leftForearm, .leftHand, .rightArm, .rightForearm] {
+            other[j] = q.act(tPose()[j]) + Vec3(3, 0, 1)
+        }
+        let merged = SecondOpinion.merge(arkit: arkit, other: other)!
+        #expect(merged.1 == 1)
+        #expect(close(merged.0[.leftHand], tPose()[.leftHand], 1e-3))
+    }
+}
