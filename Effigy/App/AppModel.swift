@@ -271,7 +271,7 @@ final class AppModel {
                 notify(during ? .error : .warning, "\(name) disconnected",
                        (reason.map { "\($0). " } ?? "") + (during
                         ? "It keeps recording on the device; its files arrive when it reconnects."
-                        : "Check it's on the same Wi-Fi with Effigy Camera open."))
+                        : "It reconnects by itself when Effigy Camera is open on the same Wi-Fi."))
             }
         case .rejected(let reason):
             notify(.warning, "A device couldn't connect", reason)

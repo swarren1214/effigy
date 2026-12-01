@@ -19,7 +19,16 @@ struct PairingView: View {
     var body: some View {
         NavigationStack {
             List {
-                if let message = model.message {
+                if let name = model.reconnectingTo {
+                    Section {
+                        HStack(spacing: Metrics.medium) {
+                            ProgressView()
+                            Text("Reconnecting to \(name)…").font(.subheadline)
+                            Spacer()
+                            Button("Stop") { model.stopReconnecting() }.font(.subheadline)
+                        }
+                    }
+                } else if let message = model.message {
                     Section {
                         StatusLine(kind: .warning, text: message)
                             .font(.subheadline)
@@ -60,7 +69,11 @@ struct PairingView: View {
             }
             .navigationTitle("Connect to a Mac")
         }
-        .sheet(isPresented: Binding(get: { needsCodeFrom != nil }, set: { if !$0 { model.disconnect() } })) {
+        // Only a swipe-down while the code is still being asked for cancels pairing. The sheet also
+        // closes by itself once the code is accepted; that must not drop the new connection.
+        .sheet(isPresented: Binding(get: { needsCodeFrom != nil }, set: { shown in
+            if !shown, needsCodeFrom != nil { model.disconnect() }
+        })) {
             codeSheet
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)

@@ -146,7 +146,7 @@ struct SidebarView: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(cam.name).fontWeight(.semibold)
                                 .foregroundStyle(cam.connected ? .primary : .secondary)
-                            Text(cam.connected ? "\(cam.placement) · \(cam.isPad ? "iPad" : "iPhone")" : "Disconnected")
+                            Text(cam.connected ? "\(cam.placement) · \(cam.isPad ? "iPad" : "iPhone")" : "Disconnected — open Effigy Camera")
                                 .font(.caption).foregroundStyle(cam.connected ? Color.secondary : Color.orange)
                         }
                         Spacer()
@@ -160,6 +160,7 @@ struct SidebarView: View {
                     }
                     .padding(.vertical, 2)
                     .accessibilityElement(children: .combine)
+                    .help(cam.connected ? "" : "Open Effigy Camera on this device. It reconnects to this Mac by itself; if it doesn't, tap this Mac in its list.")
                     .contextMenu {
                         Menu("Placement") {
                             ForEach(["Front", "Left", "Back", "Right", "Face"], id: \.self) { p in

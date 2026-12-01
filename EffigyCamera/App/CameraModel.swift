@@ -32,6 +32,11 @@ final class CameraModel {
     var cameraDenied = false
     /// 0…1 while sending a take's files to the Mac.
     var sendProgress: Double?
+    /// The Mac Effigy Camera reconnects to by itself when the connection drops or the app opens.
+    var reconnectingTo: String?
+    private var lastAttempt = Date.distantPast
+    private var reconnectTask: Task<Void, Never>?
+    private static let lastMacKey = "lastMac"
     var cameraName = "Camera"
     var colorIndex = 0
     var recordingTake: String?
@@ -56,6 +61,8 @@ final class CameraModel {
         wireUpCapture()
         link.startBrowsing()
         checkCameraAccess()
+        // Opening the app reconnects to the Mac it was last streaming to (no code needed once paired).
+        if let mac = UserDefaults.standard.string(forKey: Self.lastMacKey) { startReconnecting(to: mac) }
         capture.onFailure = { [weak self] reason in
             Task { @MainActor in self?.show(.error, reason) }
         }
@@ -72,12 +79,20 @@ final class CameraModel {
     // MARK: Link
 
     private func wireUpLink() {
-        link.onMacsChanged = { [weak self] macs in Task { @MainActor in self?.macs = macs } }
+        link.onMacsChanged = { [weak self] macs in
+            Task { @MainActor in
+                self?.macs = macs
+                self?.tryReconnect()
+            }
+        }
         link.onNeedsCode = { [weak self] name in Task { @MainActor in self?.linkState = .needsCode(name) } }
         link.onConnected = { [weak self] name in
             Task { @MainActor in
                 self?.linkState = .connected(name)
                 self?.message = nil
+                self?.reconnectingTo = nil
+                self?.reconnectTask?.cancel()
+                UserDefaults.standard.set(name, forKey: Self.lastMacKey)
                 self?.show(.success, "Connected to \(name)")
                 UIApplication.shared.isIdleTimerDisabled = true
             }
@@ -93,8 +108,13 @@ final class CameraModel {
                 } else if let reason, !reason.isEmpty {
                     self.message = reason
                 }
+                let wasConnected: Bool = { if case .connected = self.linkState { return true }; return false }()
                 self.linkState = .searching
                 self.sendProgress = nil
+                // An unexpected drop: keep trying the same Mac for a while.
+                if wasConnected, let mac = UserDefaults.standard.string(forKey: Self.lastMacKey) {
+                    self.startReconnecting(to: mac)
+                }
                 UIApplication.shared.isIdleTimerDisabled = false
             }
         }
@@ -108,6 +128,7 @@ final class CameraModel {
     }
 
     func connect(_ mac: LinkClient.MacService) {
+        stopReconnecting()
         message = nil
         linkState = .connecting(mac.name)
         link.connect(to: mac)
@@ -120,10 +141,47 @@ final class CameraModel {
         return ok
     }
 
+    /// The user's own disconnect: no automatic reconnect afterwards.
     func disconnect() {
+        stopReconnecting()
+        UserDefaults.standard.removeObject(forKey: Self.lastMacKey)
         link.disconnect()
         linkState = .searching
         message = nil
+    }
+
+    /// Tries the last Mac whenever it's visible, for up to a minute.
+    func startReconnecting(to mac: String) {
+        reconnectingTo = mac
+        reconnectTask?.cancel()
+        reconnectTask = Task { @MainActor [weak self] in
+            for _ in 0..<30 {
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, !Task.isCancelled else { return }
+                if case .connected = self.linkState { return }
+                self.tryReconnect()
+            }
+            guard let self, !Task.isCancelled else { return }
+            if self.reconnectingTo != nil {
+                self.reconnectingTo = nil
+                self.message = "Couldn't reach \(mac). Make sure Effigy is open on it, then tap it below."
+            }
+        }
+    }
+
+    func stopReconnecting() {
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        reconnectingTo = nil
+    }
+
+    private func tryReconnect() {
+        guard case .searching = linkState, let name = reconnectingTo,
+              let mac = macs.first(where: { $0.name == name }),
+              Date().timeIntervalSince(lastAttempt) > 3 else { return }
+        lastAttempt = Date()
+        linkState = .connecting(name)
+        link.connect(to: mac)
     }
 
     func show(_ kind: Toast.Kind, _ text: String) {
