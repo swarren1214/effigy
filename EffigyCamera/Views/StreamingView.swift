@@ -20,7 +20,9 @@ struct StreamingView: View {
             let landscape = geo.size.width > geo.size.height
             ZStack {
                 Color.black.ignoresSafeArea()
-                cameraStage(in: geo.size)
+                // Measured edge to edge (under the notch and home indicator too).
+                GeometryReader { full in cameraStage(in: full.size) }
+                    .ignoresSafeArea()
                 FramingGuide(tracked: model.status.bodyTracked)
                     .padding(.horizontal, landscape ? geo.size.width * 0.3 : 60)
                     .padding(.vertical, 90)
@@ -71,23 +73,26 @@ struct StreamingView: View {
 
     /// The camera image and its skeleton, either filling the screen (edges cropped) or fitted
     /// whole inside it (letterboxed). Both layers share one frame so the skeleton stays on the body.
-    @ViewBuilder private func cameraStage(in size: CGSize) -> some View {
+    /// The camera image and its skeleton, either filling the screen (edges cropped) or fitted
+    /// whole inside it (letterboxed). One view tree for both modes: switching only changes its
+    /// frame, so ARKit's camera view is never torn down and rebuilt while the session runs
+    /// (rebuilding it on the toggle crashed the app).
+    private func cameraStage(in size: CGSize) -> some View {
         let sensorAspect = model.currentCameraOption?.aspect ?? 4.0 / 3.0
         let aspect = model.interfaceOrientation.isPortrait ? 1 / sensorAspect : sensorAspect
-        let stack = ZStack {
+        let safe = CGSize(width: max(1, size.width), height: max(1, size.height))
+        let fitted = safe.width / safe.height > aspect
+            ? CGSize(width: safe.height * aspect, height: safe.height)
+            : CGSize(width: safe.width, height: safe.width / aspect)
+        let stage = model.previewFill ? safe : fitted
+        return ZStack {
             CameraPreview(session: model.capture.session)
             SkeletonOverlay(frame: model.lastFrame, color: CameraColors.color(model.colorIndex), imageAspect: aspect)
                 .allowsHitTesting(false)
         }
-        if model.previewFill {
-            stack.ignoresSafeArea()
-        } else {
-            let fitted = size.width / size.height > aspect
-                ? CGSize(width: size.height * aspect, height: size.height)
-                : CGSize(width: size.width, height: size.width / aspect)
-            stack.frame(width: fitted.width, height: fitted.height)
-                .frame(width: size.width, height: size.height)
-        }
+        .frame(width: stage.width, height: stage.height)
+        .frame(width: safe.width, height: safe.height)
+        .clipped()
     }
 
     private var cameraMenu: some View {
@@ -123,7 +128,7 @@ struct StreamingView: View {
 
     private var fillButton: some View {
         Button {
-            withAnimation(.snappy) { model.previewFill.toggle() }
+            model.previewFill.toggle()
         } label: {
             Image(systemName: model.previewFill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                 .font(.subheadline.weight(.semibold))
