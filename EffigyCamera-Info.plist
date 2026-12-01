@@ -6,10 +6,6 @@
 	<array>
 		<string>_effigy._tcp</string>
 	</array>
-	<key>UIRequiredDeviceCapabilities</key>
-	<array>
-		<string>arkit</string>
-	</array>
 	<key>UIStatusBarHidden</key>
 	<true/>
 	<!-- Encryption is Apple CryptoKit only (pairing and the link to the Mac); nothing beyond what the OS provides. -->
