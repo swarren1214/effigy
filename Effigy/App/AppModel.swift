@@ -58,6 +58,11 @@ final class AppModel {
     var libraryProgress: (done: Int, total: Int)?
     var libraryMessage: String?
 
+    // Take preview
+    var previewLayers = PreviewLayers()
+    var previewCameraID: String?
+    var previewMessage: String?
+
     // Takes
     var takes: [TakeInfo] = []
     var selectedTake: String?

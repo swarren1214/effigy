@@ -351,3 +351,22 @@ enum SymmetricKeyFactory { static func make() -> SymmetricKey { SymmetricKey(siz
         #expect(decoded.handPoses == nil)
     }
 }
+
+@Suite struct PreviewMathTests {
+    @Test func projectionMatchesPixels() {
+        let info = CameraInfo(fx: 1400, fy: 1400, cx: 950, cy: 730, width: 1920, height: 1440, videoStart: 0, orientation: "portrait")
+        let p = Vec3(0.3, -0.2, -2.5)
+        let px = info.pixel(ofCameraPoint: p)!
+        let clip = info.projection() * SIMD4<Float>(p, 1)
+        let ndc = SIMD2<Float>(clip.x / clip.w, clip.y / clip.w)
+        let u = (ndc.x + 1) / 2 * 1920, v = (1 - ndc.y) / 2 * 1440
+        #expect(abs(u - px.x) < 0.01 && abs(v - px.y) < 0.01)
+        #expect(info.displayRotation == 90)
+    }
+
+    @Test func clockRoundTrips() {
+        let m = ClockMapping(offset: 1234.5, drift: 2e-5, anchor: 100)
+        let device = 160.25
+        #expect(abs(m.deviceTime(forMac: m.macTime(forDevice: device)) - device) < 1e-9)
+    }
+}

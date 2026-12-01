@@ -1,6 +1,7 @@
 import AVFoundation
 import EffigyKit
 import Foundation
+import simd
 
 /// Records one take on the device: full-quality video with scratch audio, plus every skeleton
 /// frame. Everything is called on the capture queue.
@@ -12,6 +13,7 @@ final class Recorder {
     private let audioInput: AVAssetWriterInput
     private let adaptor: AVAssetWriterInputPixelBufferAdaptor
     private let joints: JointsFileWriter
+    private let cameraInfoURL: URL
     private var started = false
     private(set) var finished = false
 
@@ -43,15 +45,20 @@ final class Recorder {
         if writer.canAdd(videoInput) { writer.add(videoInput) }
         if writer.canAdd(audioInput) { writer.add(audioInput) }
         joints = try JointsFileWriter(url: folder.appendingPathComponent("\(prefix).joints"))
+        cameraInfoURL = folder.appendingPathComponent("\(prefix).camera.json")
     }
 
-    func appendVideo(_ buffer: CVPixelBuffer, time: TimeInterval) {
+    func appendVideo(_ buffer: CVPixelBuffer, time: TimeInterval, intrinsics: simd_float3x3, orientation: String) {
         guard !finished else { return }
         let pts = CMTime(seconds: time, preferredTimescale: 1_000_000)
         if !started {
             guard writer.startWriting() else { return }
             writer.startSession(atSourceTime: pts)
             started = true
+            // Lets the Mac draw the skeleton exactly over this video.
+            let info = CameraInfo(intrinsics: intrinsics, width: CVPixelBufferGetWidth(buffer),
+                                  height: CVPixelBufferGetHeight(buffer), videoStart: time, orientation: orientation)
+            try? info.write(to: cameraInfoURL)
         }
         if videoInput.isReadyForMoreMediaData { adaptor.append(buffer, withPresentationTime: pts) }
     }

@@ -96,6 +96,22 @@ pinch, cupped or relaxed), pick the hands, and set its start and end from the pl
 ease in and out over 0.12 s and override the fingers the cameras saw; they show as a pink row
 on the timeline. They're saved with the take and applied whenever it's processed or sent.
 
+## Take preview
+
+The Takes view shows any mix of three layers (toolbar at the top left of the preview):
+
+- **Video:** a camera's own recording. The skeleton and character are drawn through that
+  camera's lens (its recorded intrinsics, pose and calibration), so they sit on the performer.
+  Pick the camera when there's more than one. Needs takes recorded with this version of
+  Effigy Camera (it writes `<Cam>.camera.json`) and the phone's files received.
+- **Skeleton:** the solved Effigy skeleton, always drawn on top.
+- **Character:** the built-in mannequin, or **Load Character…** for a rigged `.usdz`, `.scn`
+  or `.dae` whose bones use UE5 Mannequin / MetaHuman names. Its bind pose (T or A) is lined up
+  to Effigy's automatically and it's scaled to the performer's hip height. To use a MetaHuman,
+  export its body from Unreal or Blender as USD.
+
+With Video off it's a free 3D view: drag to orbit, scroll to zoom.
+
 ## Output
 
 Takes are written as glTF binary (`.glb`) on an Effigy skeleton whose bones are named like the

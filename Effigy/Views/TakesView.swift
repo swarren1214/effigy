@@ -28,8 +28,9 @@ struct TakesView: View {
             VStack(spacing: 12) {
                 if let p = model.processed {
                     ZStack(alignment: .bottom) {
-                        SkeletonView3D(positions: p.frames[safe: model.playhead]?.worldPositions,
-                                       planted: plantedBones(p, model.playhead))
+                        if let info = model.selectedTakeInfo {
+                            PreviewStage(take: p, info: info, playhead: model.playhead, playing: playing)
+                        }
                         transport(p)
                             .padding(.bottom, 16)
                     }

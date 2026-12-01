@@ -38,6 +38,10 @@ struct AppSettings: Codable, Equatable {
     /// Send a take to Unreal as soon as it's rated this many stars or more (0 = off).
     var autoSendRating = 0
 
+    // Take preview
+    /// A rigged character file for the preview; "" = the built-in mannequin.
+    var previewCharacterPath = ""
+
     var retargetSpec: String { retargetToMetaHuman ? metaHumanTarget.trimmingCharacters(in: .whitespaces) : "none" }
 
     init() {}
@@ -69,6 +73,7 @@ struct AppSettings: Codable, Equatable {
         retargetToMetaHuman = v(.retargetToMetaHuman, d.retargetToMetaHuman)
         metaHumanTarget = v(.metaHumanTarget, d.metaHumanTarget)
         autoSendRating = v(.autoSendRating, d.autoSendRating)
+        previewCharacterPath = v(.previewCharacterPath, d.previewCharacterPath)
     }
 
     static var folder: URL {

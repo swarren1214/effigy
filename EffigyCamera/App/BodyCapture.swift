@@ -1,4 +1,5 @@
 import ARKit
+import simd
 import CoreImage
 import EffigyKit
 import UIKit
@@ -18,7 +19,8 @@ final class BodyCapture: NSObject, ARSessionDelegate, @unchecked Sendable {
     /// Audio for the recorder (called on `queue`).
     var onAudio: ((CMSampleBuffer) -> Void)?
     /// Every camera frame for the recorder (called on `queue`).
-    var onVideo: ((CVPixelBuffer, TimeInterval) -> Void)?
+    /// Every camera frame for recording, with what's needed to overlay the skeleton on it later.
+    var onVideo: ((CVPixelBuffer, TimeInterval, simd_float3x3, String) -> Void)?
 
     // Settings the UI and the Mac can change. Read on `queue`.
     var interfaceOrientation: UIInterfaceOrientation = .portrait
@@ -63,6 +65,15 @@ final class BodyCapture: NSObject, ARSessionDelegate, @unchecked Sendable {
         session.run(config, options: [.resetTracking, .removeExistingAnchors])
     }
 
+    static func orientationName(_ o: UIInterfaceOrientation) -> String {
+        switch o {
+        case .portraitUpsideDown: return "portraitUpsideDown"
+        case .landscapeLeft: return "landscapeLeft"
+        case .landscapeRight: return "landscapeRight"
+        default: return "portrait"
+        }
+    }
+
     func pause() { session.pause() }
 
     // MARK: ARSessionDelegate
@@ -73,7 +84,7 @@ final class BodyCapture: NSObject, ARSessionDelegate, @unchecked Sendable {
         fpsWindow.removeAll { t - $0 > 1 }
         fps = Float(fpsWindow.count)
 
-        onVideo?(frame.capturedImage, t)
+        onVideo?(frame.capturedImage, t, frame.camera.intrinsics, Self.orientationName(interfaceOrientation))
 
         let orientedSize = Self.orientedSize(frame.camera.imageResolution, interfaceOrientation)
         var pose = Pose.empty

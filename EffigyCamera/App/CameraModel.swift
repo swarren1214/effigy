@@ -242,7 +242,9 @@ final class CaptureBridge: @unchecked Sendable {
             guard let self, self.link.pendingBytes < 300_000 else { return }
             self.link.send(kind: .preview, data)
         }
-        capture.onVideo = { [weak self] buffer, t in self?.recorder?.appendVideo(buffer, time: t) }
+        capture.onVideo = { [weak self] buffer, t, intrinsics, orientation in
+            self?.recorder?.appendVideo(buffer, time: t, intrinsics: intrinsics, orientation: orientation)
+        }
         capture.onAudio = { [weak self] sample in self?.recorder?.appendAudio(sample) }
         capture.onMarker = { [weak self] m in
             guard let self, self.sendMarkers else { return }
