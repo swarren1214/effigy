@@ -89,17 +89,17 @@ func angle(_ q: simd_quatf) -> Float { abs(q.normalized.angle).truncatingRemaind
 
 @Suite struct FusionTests {
     @Test func averagesAgreeingDevices() {
-        let a = Observation(deviceID: "A", pose: tPose(shift: Vec3(0.01, 0, 0)), cameraPosition: Vec3(0, 1.2, 3))
-        let b = Observation(deviceID: "B", pose: tPose(shift: Vec3(-0.01, 0, 0)), cameraPosition: Vec3(3, 1.2, 0))
+        let a = CameraObservation(deviceID: "A", pose: tPose(shift: Vec3(0.01, 0, 0)), cameraPosition: Vec3(0, 1.2, 3))
+        let b = CameraObservation(deviceID: "B", pose: tPose(shift: Vec3(-0.01, 0, 0)), cameraPosition: Vec3(3, 1.2, 0))
         let r = Fusion.fuse([a, b], reference: nil)!
         #expect(r.rejected.isEmpty)
         #expect(close(r.pose[.hips], Vec3(0, 1, 0), 0.015))
     }
 
     @Test func rejectsMirroredDevice() {
-        let good1 = Observation(deviceID: "A", pose: tPose(), cameraPosition: Vec3(0, 1.2, 3))
-        let good2 = Observation(deviceID: "B", pose: tPose(), cameraPosition: Vec3(3, 1.2, 0))
-        let flipped = Observation(deviceID: "C", pose: tPose(yaw: .pi), cameraPosition: Vec3(0, 1.2, -3))
+        let good1 = CameraObservation(deviceID: "A", pose: tPose(), cameraPosition: Vec3(0, 1.2, 3))
+        let good2 = CameraObservation(deviceID: "B", pose: tPose(), cameraPosition: Vec3(3, 1.2, 0))
+        let flipped = CameraObservation(deviceID: "C", pose: tPose(yaw: .pi), cameraPosition: Vec3(0, 1.2, -3))
         let r = Fusion.fuse([good1, good2, flipped], reference: nil)!
         #expect(r.rejected == ["C"])
     }

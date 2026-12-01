@@ -14,7 +14,11 @@ public extension SIMD3 where Scalar == Float {
         return l > 1e-8 ? self / l : Vec3(0, 0, 0)
     }
     /// The part of `self` perpendicular to unit vector `axis`.
-    func perpendicular(to axis: Vec3) -> Vec3 { self - simd_dot(self, axis) * axis }
+    func perpendicular(to axis: Vec3) -> Vec3 {
+        let along: Float = simd_dot(self, axis)
+        let projection: Vec3 = axis * along
+        return self - projection
+    }
 }
 
 public extension simd_float4x4 {
@@ -77,7 +81,8 @@ public enum EulerXYZ {
         let m = simd_float3x3(q)
         // m = Rz * Ry * Rx. Element (row, col) = m[col][row].
         let r20 = m[0][2]
-        let y = asin(max(-1, min(1, -r20)))
+        let sinY: Float = Swift.max(-1, Swift.min(1, -r20))
+        let y = asin(sinY)
         let x: Float
         let z: Float
         if abs(r20) < 0.9999 {
@@ -88,11 +93,13 @@ public enum EulerXYZ {
             x = atan2(-m[2][1], m[1][1])
             z = 0
         }
-        return Vec3(x, y, z) * (180 / .pi)
+        let toDegrees: Float = 180 / Float.pi
+        return Vec3(x * toDegrees, y * toDegrees, z * toDegrees)
     }
 
     public static func quaternion(fromDegrees e: Vec3) -> simd_quatf {
-        let r = e * (.pi / 180)
+        let toRadians: Float = Float.pi / 180
+        let r = Vec3(e.x * toRadians, e.y * toRadians, e.z * toRadians)
         let qx = simd_quatf(angle: r.x, axis: Vec3(1, 0, 0))
         let qy = simd_quatf(angle: r.y, axis: Vec3(0, 1, 0))
         let qz = simd_quatf(angle: r.z, axis: Vec3(0, 0, 1))
@@ -128,7 +135,8 @@ public extension Array where Element == Float {
     func percentile(_ p: Float) -> Float? {
         guard !isEmpty else { return nil }
         let s = sorted()
-        let idx = Int((Float(s.count - 1) * max(0, min(1, p))).rounded())
+        let clamped: Float = Swift.max(0, Swift.min(1, p))
+        let idx = Int((Float(s.count - 1) * clamped).rounded())
         return s[idx]
     }
 }
@@ -137,6 +145,9 @@ public extension Array where Element == Vec3 {
     /// Per-axis median, robust to the odd wild sample.
     func componentMedian() -> Vec3? {
         guard !isEmpty else { return nil }
-        return Vec3(map(\.x).median()!, map(\.y).median()!, map(\.z).median()!)
+        let xs: [Float] = map { $0.x }
+        let ys: [Float] = map { $0.y }
+        let zs: [Float] = map { $0.z }
+        return Vec3(xs.median()!, ys.median()!, zs.median()!)
     }
 }

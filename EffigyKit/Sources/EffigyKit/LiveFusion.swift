@@ -42,10 +42,10 @@ public final class LiveFusion {
     public func add(_ frame: SkeletonFrame, device: String, macTime: Double) -> Output? {
         latest[device] = Latest(frame: frame, macTime: macTime)
         let now = macTime
-        var obs: [Observation] = []
+        var obs: [CameraObservation] = []
         for (id, l) in latest where now - l.macTime <= window && l.frame.bodyDetected {
             let m = calibrations[id]?.worldToShared ?? matrix_identity_float4x4
-            obs.append(Observation(deviceID: id, pose: l.frame.pose.transformed(by: m),
+            obs.append(CameraObservation(deviceID: id, pose: l.frame.pose.transformed(by: m),
                                    cameraPosition: m.transformPoint(l.frame.cameraTransform.translation)))
         }
         guard let fused = Fusion.fuse(obs, reference: previousPose) else { return nil }

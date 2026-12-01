@@ -5,3 +5,4 @@ xcuserdata/
 .build/
 .swiftpm/
 build.log
+.DS_Store

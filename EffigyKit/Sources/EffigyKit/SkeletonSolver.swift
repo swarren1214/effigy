@@ -101,7 +101,7 @@ public enum SkeletonSolver {
                 var samples: [Vec3] = []
                 for pose in poses where pose.isTracked(h) && pose.isTracked(ph) {
                     guard let r = worldRotation(of: parent, in: pose, parentRotation: nil, previous: nil) else { continue }
-                    samples.append(simd_inverse(r).act(pose[h] - pose[ph]))
+                    samples.append(r.transpose * (pose[h] - pose[ph]))
                 }
                 offsets[i] = samples.componentMedian() ?? .zero
             }

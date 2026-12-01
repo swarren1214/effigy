@@ -61,7 +61,7 @@ public enum TakeProcessor {
         var cursors = [Int](repeating: 0, count: timed.count)
         for i in 0..<count {
             let t = trimStart + Double(i) / fps
-            var obs: [Observation] = []
+            var obs: [CameraObservation] = []
             for (k, (track, times)) in timed.enumerated() {
                 guard let s = sample(track: track, times: times, at: t, cursor: &cursors[k]) else {
                     coverage[track.deviceID, default: []].append(false)
@@ -69,7 +69,7 @@ public enum TakeProcessor {
                 }
                 coverage[track.deviceID, default: []].append(true)
                 let m = track.calibration.worldToShared
-                obs.append(Observation(deviceID: track.deviceID, pose: s.0.transformed(by: m), cameraPosition: m.transformPoint(s.1)))
+                obs.append(CameraObservation(deviceID: track.deviceID, pose: s.0.transformed(by: m), cameraPosition: m.transformPoint(s.1)))
             }
             if let r = Fusion.fuse(obs, reference: previous) {
                 swaps += r.rejected.count

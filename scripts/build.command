@@ -49,9 +49,24 @@ DD="build/DerivedData"
         | grep -E "error:|BUILD|Signing|\*\*"; ios=${PIPESTATUS[0]}
     if [ "$ios" -eq 0 ]; then
         APP="$DD/Build/Products/Debug-iphoneos/EffigyCamera.app"
-        devices=$(xcrun devicectl list devices 2>/dev/null | awk '/connected/ && /(iPhone|iPad)/ {print $3}')
+        # Connected iPhones and iPads, by identifier (names can contain spaces).
+        tmp=$(mktemp)
+        xcrun devicectl list devices --json-output "$tmp" >/dev/null 2>&1
+        devices=$(/usr/bin/python3 -c '
+import json, sys
+try:
+    data = json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit()
+for d in data.get("result", {}).get("devices", []):
+    kind = d.get("hardwareProperties", {}).get("deviceType", "")
+    paired = d.get("connectionProperties", {}).get("pairingState") == "paired"
+    if kind in ("iPhone", "iPad") and paired:
+        print(d.get("identifier"))
+' "$tmp")
+        rm -f "$tmp"
         if [ -z "$devices" ]; then
-            echo "No iPhone or iPad connected by USB — plug one in, unlock it and run this again to install."
+            echo "No paired iPhone or iPad found — plug one in, unlock it and run this again to install."
         fi
         for d in $devices; do
             echo "Installing on $d"

@@ -2,7 +2,7 @@ import Foundation
 import simd
 
 /// One device's view of the performer at one moment, already in the shared (calibrated) space.
-public struct Observation: Sendable {
+public struct CameraObservation: Sendable {
     public var deviceID: String
     public var pose: Pose
     public var cameraPosition: Vec3
@@ -29,7 +29,7 @@ public enum Fusion {
     /// Merges several devices' poses of the same moment into one.
     /// - Parameter reference: the previous fused pose, used to catch side swaps when only two
     ///   devices are present (with three or more the majority decides).
-    public static func fuse(_ observations: [Observation], reference: Pose?) -> FusionResult? {
+    public static func fuse(_ observations: [CameraObservation], reference: Pose?) -> FusionResult? {
         let usable = observations.filter { $0.pose.tracked.contains(true) }
         guard !usable.isEmpty else { return nil }
         if usable.count == 1 {

@@ -14,33 +14,37 @@ struct LibraryView: View {
 
     var body: some View {
         @Bindable var model = model
-        Table(rows, selection: $model.librarySelection, sortOrder: $sortOrder) {
-            TableColumn("Take", value: \.take) { r in
+        Table(of: LibraryRow.self, selection: $model.librarySelection, sortOrder: $sortOrder) {
+            TableColumn("Take", value: \LibraryRow.take) { (r: LibraryRow) in
                 VStack(alignment: .leading, spacing: 1) {
                     Text(r.take).fontWeight(.medium)
                     if r.final { Text("Final pass").font(.caption2).foregroundStyle(.secondary) }
                 }
             }
-            TableColumn("Session", value: \.session)
-            TableColumn("Performer", value: \.performer)
-            TableColumn("Recorded", value: \.created) { r in
-                Text(r.created, format: .dateTime.month(.abbreviated).day().hour().minute())
+            TableColumn("Session", value: \LibraryRow.session) { (r: LibraryRow) in Text(r.session) }
+            TableColumn("Performer", value: \LibraryRow.performer) { (r: LibraryRow) in Text(r.performer) }
+            TableColumn("Recorded", value: \LibraryRow.created) { (r: LibraryRow) in
+                Text(r.created.formatted(date: .abbreviated, time: .shortened))
             }
-            TableColumn("Length", value: \.duration) { r in
-                Text(r.duration > 0 ? Duration.seconds(r.duration).formatted(.time(pattern: .minuteSecond)) : "—")
-                    .monospacedDigit()
+            TableColumn("Length", value: \LibraryRow.duration) { (r: LibraryRow) in
+                Text(r.lengthText).monospacedDigit()
             }
             .width(60)
-            TableColumn("Rating", value: \.rating) { r in
+            TableColumn("Rating", value: \LibraryRow.rating) { (r: LibraryRow) in
                 StarRating(rating: r.rating) { model.setRating($0, for: r.entry) }
             }
             .width(90)
-            TableColumn("Cameras", value: \.cameras) { r in Text("\(r.cameras)").monospacedDigit() }
-                .width(60)
-            TableColumn("Sent as", value: \.exported) { r in
-                Text(r.exported.isEmpty ? "—" : r.exported).foregroundStyle(r.exported.isEmpty ? .tertiary : .secondary)
+            TableColumn("Cameras", value: \LibraryRow.cameras) { (r: LibraryRow) in
+                Text(String(r.cameras)).monospacedDigit()
+            }
+            .width(60)
+            TableColumn("Sent as", value: \LibraryRow.exported) { (r: LibraryRow) in
+                Text(r.exported.isEmpty ? "—" : r.exported)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
             }
+        } rows: {
+            ForEach(rows) { r in TableRow(r) }
         }
         .contextMenu(forSelectionType: LibraryEntry.ID.self) { ids in
             let entries = model.library.filter { ids.contains($0.id) }
@@ -111,6 +115,11 @@ struct LibraryRow: Identifiable {
     var cameras: Int { entry.take.devices.count }
     var exported: String { entry.take.exportedAs ?? "" }
     var final: Bool { entry.take.finalPassDone == true }
+    var lengthText: String {
+        guard duration > 0 else { return "—" }
+        let t = Int(duration.rounded())
+        return String(format: "%d:%02d", t / 60, t % 60)
+    }
 }
 
 struct StarRating: View {
@@ -152,8 +161,8 @@ struct LibraryInspector: View {
                         .foregroundStyle(.secondary)
                 } else {
                     LabeledContent("Selected", value: "\(entries.count) take\(entries.count == 1 ? "" : "s")")
-                    LabeledContent("Total length", value: Duration.seconds(entries.compactMap(\.take.duration).reduce(0, +))
-                        .formatted(.time(pattern: .minuteSecond)))
+                    let total = Int(entries.compactMap(\.take.duration).reduce(0, +).rounded())
+                    LabeledContent("Total length", value: String(format: "%d:%02d", total / 60, total % 60))
                     let sessions = Set(entries.map(\.session))
                     LabeledContent("Sessions", value: sessions.count == 1 ? sessions.first! : "\(sessions.count)")
                     let noFinal = entries.filter { $0.take.finalPassDone != true }.count
