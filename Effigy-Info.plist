@@ -8,5 +8,8 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Effigy listens for Effigy Camera on your iPhones and iPads over your local network.</string>
+	<!-- Encryption is Apple CryptoKit only (pairing and the link to the Mac); nothing beyond what the OS provides. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>

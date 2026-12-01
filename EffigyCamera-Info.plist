@@ -12,5 +12,8 @@
 	</array>
 	<key>UIStatusBarHidden</key>
 	<true/>
+	<!-- Encryption is Apple CryptoKit only (pairing and the link to the Mac); nothing beyond what the OS provides. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>
