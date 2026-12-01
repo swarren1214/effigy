@@ -89,6 +89,13 @@ Per take: record → rate → it appears in Unreal on your MetaHuman with a Sequ
 The face is still processed in MetaHuman Animator. Check the retargeter's hands and feet once;
 later takes reuse it.
 
+## Hand poses
+
+Takes → inspector → **Hands**: add a held pose at the playhead (weapon grip, fist, open, point,
+pinch, cupped or relaxed), pick the hands, and set its start and end from the playhead. Poses
+ease in and out over 0.12 s and override the fingers the cameras saw; they show as a pink row
+on the timeline. They're saved with the take and applied whenever it's processed or sent.
+
 ## Output
 
 Takes are written as glTF binary (`.glb`) on an Effigy skeleton whose bones are named like the

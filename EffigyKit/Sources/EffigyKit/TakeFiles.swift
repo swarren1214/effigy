@@ -56,6 +56,8 @@ public struct TakeInfo: Codable, Sendable, Equatable {
     /// Set once the final-quality pass (full recordings + Vision second opinion) has run.
     public var finalPassDone: Bool?
     public var finalPassNote: String?
+    /// Held hand poses (weapon grip, fist, …) laid over the captured fingers.
+    public var handPoses: [HandPoseRegion]?
 
     public init(name: String, createdAt: Date, macStartTime: Double, devices: [TakeDevice]) {
         self.name = name; self.createdAt = createdAt; self.macStartTime = macStartTime; self.devices = devices

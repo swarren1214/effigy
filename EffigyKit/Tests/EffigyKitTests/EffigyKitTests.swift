@@ -329,3 +329,25 @@ enum SymmetricKeyFactory { static func make() -> SymmetricKey { SymmetricKey(siz
         #expect(abs(out[30].right[0] - FingerCurls.relaxedValue) < 1e-4)                  // never seen
     }
 }
+
+@Suite struct HandPoseTests {
+    @Test func heldPoseOverridesAndEases() {
+        let region = HandPoseRegion(hands: .right, pose: .fist, start: 1, end: 2, blend: 0.2)
+        #expect(region.weight(at: 1.5) == 1)
+        #expect(region.weight(at: 0.5) == 0)
+        #expect(region.weight(at: 0.9) > 0 && region.weight(at: 0.9) < 1)
+        let out = HandPoseTrack.apply([region], to: [], frames: 180, fps: 60)
+        #expect(out.count == 180)
+        #expect(out[90].right == HandPose.fist.curls)                         // fully held at 1.5 s
+        #expect(out[90].left == FingerCurls.relaxed.left)                     // other hand untouched
+        #expect(out[10].right == FingerCurls.relaxed.right)                   // before the region
+    }
+
+    @Test func takeInfoWithoutPosesStillDecodes() throws {
+        let info = TakeInfo(name: "T", createdAt: Date(), macStartTime: 0, devices: [])
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(info)) as! [String: Any]
+        json.removeValue(forKey: "handPoses")
+        let decoded = try JSONDecoder().decode(TakeInfo.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(decoded.handPoses == nil)
+    }
+}

@@ -33,7 +33,8 @@ struct TakesView: View {
                         transport(p)
                             .padding(.bottom, 16)
                     }
-                    TimelineStrip(take: p, cameras: model.cameras, playhead: model.playhead) { model.playhead = $0 }
+                    TimelineStrip(take: p, cameras: model.cameras, playhead: model.playhead,
+                                  handPoses: model.selectedTakeInfo?.handPoses ?? []) { model.playhead = $0 }
                         .frame(height: 30 + CGFloat(p.coverage.count + 2) * 20)
                 } else if model.processing {
                     ProgressView("Processing take…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -114,13 +115,18 @@ struct TimelineStrip: View {
     var take: ProcessedTake
     var cameras: [CameraState]
     var playhead: Int
+    var handPoses: [HandPoseRegion] = []
     var seek: (Int) -> Void
+
+    private var poseFlags: [Bool] {
+        (0..<take.frames.count).map { f in handPoses.contains { $0.weight(at: Double(f) / take.fps) > 0.5 } }
+    }
 
     var body: some View {
         let rows: [(String, Color, [Bool])] = coverageRows + [
             ("Left foot", .green, flags(take.contacts.left)),
             ("Right foot", .orange, flags(take.contacts.right))
-        ]
+        ] + (handPoses.isEmpty ? [] : [("Hand poses", .pink, poseFlags)])
         GeometryReader { geo in
             let labelW: CGFloat = 92
             let w = geo.size.width - labelW
@@ -192,7 +198,7 @@ struct TakeInspector: View {
                     LabeledContent("Name", value: info.name)
                     Picker("Rating", selection: Binding(get: { info.rating }, set: { model.setRating($0) })) {
                         Text("—").tag(0)
-                        ForEach(1...3, id: \.self) { Text(String(repeating: "★", count: $0)).tag($0) }
+                        ForEach(1...5, id: \.self) { Text(String(repeating: "★", count: $0)).tag($0) }
                     }
                 }
                 Section("Cleanup") {
@@ -201,6 +207,20 @@ struct TakeInspector: View {
                     cleanupToggle("Floor snap", \.floorSnap)
                     cleanupToggle("Root motion", \.rootMotion)
                     LabeledContent("Bone lengths", value: model.performer == nil ? "Measured from this take" : "From the T-pose")
+                }
+                Section {
+                    ForEach(info.handPoses ?? []) { region in
+                        HandPoseRow(region: region)
+                    }
+                    Button("Add Hand Pose at Playhead", systemImage: "hand.raised") { model.addHandPose() }
+                        .disabled(model.processed == nil)
+                } header: {
+                    Text("Hands")
+                } footer: {
+                    Text(info.finalPassDone == true
+                         ? "Held poses override the fingers the cameras saw, easing in and out."
+                         : "Fingers stay relaxed until the final pass reads them; held poses work either way.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Final pass") {
                     if let p = model.finalPassProgress[info.name] {
@@ -284,4 +304,44 @@ struct TakeInspector: View {
 
 extension Array {
     subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
+}
+
+/// One held hand pose in the inspector: which hands, which pose, and its time range.
+struct HandPoseRow: View {
+    @Environment(AppModel.self) private var model
+    var region: HandPoseRegion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Picker("Pose", selection: binding(\.pose)) {
+                    ForEach(HandPose.allCases) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                Picker("Hands", selection: binding(\.hands)) {
+                    ForEach(HandPoseRegion.Hands.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                Button("Remove", systemImage: "trash") { model.removeHandPose(region.id) }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless)
+            }
+            HStack(spacing: 6) {
+                Text(String(format: "%.2f – %.2f s", region.start, region.end)).monospacedDigit()
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button("Start Here") { var r = region; r.start = model.playheadSeconds; model.updateHandPose(r) }
+                Button("End Here") { var r = region; r.end = model.playheadSeconds; model.updateHandPose(r) }
+            }
+            .controlSize(.small)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func binding<T>(_ key: WritableKeyPath<HandPoseRegion, T>) -> Binding<T> {
+        Binding(get: { region[keyPath: key] }, set: { v in
+            var r = region
+            r[keyPath: key] = v
+            model.updateHandPose(r)
+        })
+    }
 }

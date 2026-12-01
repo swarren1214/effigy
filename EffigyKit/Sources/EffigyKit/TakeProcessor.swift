@@ -40,7 +40,7 @@ public enum TakeProcessor {
     /// - Parameter rest: the performer's measured proportions (from a T-pose); measured from
     ///   the take itself when nil.
     public static func process(tracks: [DeviceTrack], settings: CleanupSettings, rest: RestSkeleton?,
-                               fps: Double = 60) -> ProcessedTake? {
+                               fps: Double = 60, handPoses: [HandPoseRegion] = []) -> ProcessedTake? {
         let usable = tracks.filter { $0.frames.count > 2 }
         guard !usable.isEmpty else { return nil }
 
@@ -89,7 +89,8 @@ public enum TakeProcessor {
 
         let restSkeleton = rest ?? SkeletonSolver.measureRest(from: poses)
         let handTracks = usable.map { t in t.hands.map { (time: t.clock.macTime(forDevice: $0.deviceTime), sample: $0) } }
-        let curls = handTracks.allSatisfy(\.isEmpty) ? [] : HandCurl.resample(handTracks, start: trimStart, fps: fps, count: poses.count)
+        let captured = handTracks.allSatisfy(\.isEmpty) ? [] : HandCurl.resample(handTracks, start: trimStart, fps: fps, count: poses.count)
+        let curls = HandPoseTrack.apply(handPoses, to: captured, frames: poses.count, fps: fps)
         var solved: [SolvedFrame] = []
         var prev: SolvedFrame?
         for (i, p) in poses.enumerated() {

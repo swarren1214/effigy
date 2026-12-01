@@ -445,7 +445,7 @@ final class AppModel {
                                calibration: calibrations[d.deviceID] ?? .uncalibrated(d.deviceID),
                                hands: HandsFile.read(folder.appendingPathComponent("\(stem).hands.json")))
         }
-        return TakeProcessor.process(tracks: tracks, settings: info.cleanup, rest: rest)
+        return TakeProcessor.process(tracks: tracks, settings: info.cleanup, rest: rest, handPoses: info.handPoses ?? [])
     }
 
     // MARK: Final pass (Phase 4)
@@ -511,6 +511,37 @@ final class AppModel {
         playhead = 0
         if let take { process(take) }
     }
+
+    // MARK: Hand poses
+
+    /// Adds a weapon grip on both hands for one second from the playhead.
+    func addHandPose() {
+        guard var info = selectedTakeInfo else { return }
+        let fps = processed?.fps ?? 60
+        let start = Double(playhead) / fps
+        let end = min(start + 1, processed?.duration ?? start + 1)
+        info.handPoses = (info.handPoses ?? []) + [HandPoseRegion(start: start, end: max(end, start + 0.2))]
+        save(info)
+        process(info.name, debounce: true)
+    }
+
+    func updateHandPose(_ region: HandPoseRegion) {
+        guard var info = selectedTakeInfo, let i = info.handPoses?.firstIndex(where: { $0.id == region.id }) else { return }
+        var r = region
+        if r.end < r.start { swap(&r.start, &r.end) }
+        info.handPoses?[i] = r
+        save(info)
+        process(info.name, debounce: true)
+    }
+
+    func removeHandPose(_ id: UUID) {
+        guard var info = selectedTakeInfo else { return }
+        info.handPoses?.removeAll { $0.id == id }
+        save(info)
+        process(info.name, debounce: true)
+    }
+
+    var playheadSeconds: Double { Double(playhead) / (processed?.fps ?? 60) }
 
     func updateCleanup(_ settings: CleanupSettings) {
         guard var info = selectedTakeInfo else { return }
