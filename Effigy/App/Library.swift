@@ -96,7 +96,6 @@ extension AppModel {
                           work: @escaping @Sendable (LibraryEntry, ProcessedTake) throws -> String) {
         guard libraryProgress == nil, !entries.isEmpty else { return }
         libraryProgress = (0, entries.count)
-        libraryMessage = nil
         // Runs on the main actor; only the processing hops off it.
         Task { [weak self] in
             var ok = 0
@@ -126,8 +125,13 @@ extension AppModel {
             }
             guard let self else { return }
             self.libraryProgress = nil
-            self.libraryMessage = "\(verb) \(ok) of \(entries.count) take\(entries.count == 1 ? "" : "s"). "
-                + (ok > 0 ? tail : "") + (problems.isEmpty ? "" : " Problems: " + problems.joined(separator: "; "))
+            let what = "\(verb) \(ok) of \(entries.count) take\(entries.count == 1 ? "" : "s")"
+            if problems.isEmpty {
+                self.notify(.success, what, tail)
+            } else {
+                self.notify(ok == 0 ? .error : .warning, what,
+                            (ok > 0 ? tail + " " : "") + "Problems: " + problems.joined(separator: "; "))
+            }
             self.takes = SessionStore.takes(self.session.name)
         }
     }

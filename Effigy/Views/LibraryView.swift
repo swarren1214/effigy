@@ -87,7 +87,7 @@ struct LibraryView: View {
             Button("Refresh", systemImage: "arrow.clockwise") { model.reloadLibrary() }
                 .labelStyle(.iconOnly)
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .padding(.horizontal, Metrics.medium).padding(.vertical, Metrics.small)
         .background(.bar)
     }
 
@@ -176,6 +176,9 @@ struct LibraryInspector: View {
             Section("Unreal") {
                 Button("Send to Unreal", systemImage: "paperplane") { model.sendToUnreal(entries) }
                     .disabled(entries.isEmpty || model.libraryProgress != nil || model.settings.unrealProjectPath.isEmpty)
+                if model.settings.unrealProjectPath.isEmpty {
+                    StatusLine(kind: .warning, text: "Choose your Unreal project in Settings to send takes.")
+                }
                 Text("Each take is processed with its own session's calibration and performer, then dropped into the project's Inbox.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -193,8 +196,6 @@ struct LibraryInspector: View {
                         Text("Processing \(min(p.done + 1, p.total)) of \(p.total)…")
                     }
                 }
-            } else if let m = model.libraryMessage {
-                Section { Text(m).font(.callout).textSelection(.enabled) }
             }
         }
         .formStyle(.grouped)

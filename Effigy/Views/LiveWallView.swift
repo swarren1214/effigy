@@ -14,13 +14,14 @@ struct LiveWallView: View {
             } actions: {
                 Button("Add a Phone…") { model.setPairingWindow(open: true) }
                     .buttonStyle(.glassProminent)
+                    .controlSize(.large)
             }
         } else {
             GeometryReader { geo in
                 let columns = cams.count == 1 ? 1 : 2
                 let rows = Int(ceil(Double(cams.count) / Double(columns)))
-                let h = (geo.size.height - 32 - CGFloat(rows - 1) * 12) / CGFloat(rows)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: columns), spacing: 12) {
+                let h = (geo.size.height - Metrics.content * 2 - CGFloat(rows - 1) * Metrics.medium) / CGFloat(rows)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Metrics.medium), count: columns), spacing: Metrics.medium) {
                     ForEach(cams) { cam in
                         CameraTile(camera: cam, recording: model.recordingTake != nil,
                                    weak: !(model.live?.weakJoints[cam.id]?.isEmpty ?? true),
@@ -28,7 +29,7 @@ struct LiveWallView: View {
                             .frame(height: max(220, h))
                     }
                 }
-                .padding(16)
+                .padding(Metrics.content)
             }
         }
     }
@@ -53,37 +54,44 @@ struct CameraTile: View {
                         ImageSkeletonOverlay(frame: camera.lastFrame, color: color)
                     }
             } else {
-                ProgressView().controlSize(.small)
+                VStack(spacing: Metrics.small) {
+                    ProgressView().controlSize(.small)
+                    Text(camera.status == nil ? "Connecting…" : "Waiting for video")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
             }
             VStack {
                 HStack {
-                    HStack(spacing: 8) {
+                    HStack(spacing: Metrics.small) {
                         Circle().fill(color).frame(width: 8, height: 8)
                         Text(camera.name).fontWeight(.semibold)
                         Text(camera.placement).foregroundStyle(.secondary)
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .glassEffect(.regular, in: .capsule)
+                    .chip()
                     Spacer()
+                    if recording {
+                        Label("REC", systemImage: "record.circle.fill")
+                            .foregroundStyle(.red).fontWeight(.semibold)
+                            .chip()
+                    }
                     Text(stats)
                         .monospacedDigit()
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .glassEffect(.regular, in: .capsule)
+                        .chip()
                 }
                 Spacer()
                 HStack {
-                    Text(trackingText)
+                    Label(trackingText, systemImage: trackingColor == .green ? "figure.stand" : "exclamationmark.triangle.fill")
                         .foregroundStyle(trackingColor)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .glassEffect(.regular, in: .capsule)
+                        .chip()
                     Spacer()
                 }
             }
             .font(.callout)
-            .padding(12)
+            .padding(Metrics.medium)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(recording ? Color.red : Color.white.opacity(0.08), lineWidth: 2))
+        .clipShape(RoundedRectangle(cornerRadius: Metrics.panelRadius))
+        .overlay(RoundedRectangle(cornerRadius: Metrics.panelRadius)
+            .strokeBorder(recording ? Color.red : Color.white.opacity(0.08), lineWidth: recording ? 3 : 1))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(camera.name), \(trackingText)")
     }
@@ -159,12 +167,13 @@ struct LiveInspector: View {
             }
             if let notes = notes, !notes.isEmpty {
                 Section {
-                    ForEach(notes, id: \.self) { Text($0).foregroundStyle(.orange) }
+                    ForEach(notes, id: \.self) { StatusLine(kind: .warning, text: $0) }
                 }
             }
             Section("Dialogue and face") {
                 if model.settings.audioEnabled {
                     AudioMeter(level: model.audioLevel)
+                    if let err = model.audioError { StatusLine(kind: .error, text: err) }
                 } else {
                     LabeledContent("Dialogue mic", value: "Off")
                 }

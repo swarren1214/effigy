@@ -28,8 +28,8 @@ struct ContentView: View {
                 case .library: LibraryView()
                 }
             }
-            .overlay(alignment: .bottom) { bannerView }
         }
+        .overlay { NoticeStack() }
         .inspector(isPresented: $showInspector) {
             Group {
                 switch model.mode {
@@ -63,13 +63,16 @@ struct ContentView: View {
                 .pickerStyle(.segmented)
                 .frame(width: 360)
             }
+            ToolbarItem(placement: .status) { ActivityIndicator() }
             ToolbarItemGroup(placement: .primaryAction) {
                 TextField("Take name", text: $model.takeName)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 160)
                     .disabled(model.recordingTake != nil)
+                    .help("Name for the next take. A number is added if it's already used.")
                 RecordButton()
                 Button("Inspector", systemImage: "sidebar.trailing") { showInspector.toggle() }
+                    .help(showInspector ? "Hide the inspector" : "Show the inspector")
             }
         }
         .sheet(isPresented: Binding(get: { model.pairingSheetOpen }, set: { model.setPairingWindow(open: $0) })) {
@@ -78,9 +81,10 @@ struct ContentView: View {
         .alert("New Session", isPresented: $showNewSession) {
             TextField("Name", text: $newSessionName)
             Button("Create") { model.newSession(named: newSessionName); newSessionName = "" }
-            Button("Cancel", role: .cancel) {}
+                .disabled(newSessionName.trimmingCharacters(in: .whitespaces).isEmpty)
+            Button("Cancel", role: .cancel) { newSessionName = "" }
         } message: {
-            Text("Takes, calibration and bone lengths are kept per session.")
+            Text("Takes, calibration and bone lengths are kept per session. Use a new session when the cameras move.")
         }
     }
 
@@ -88,20 +92,6 @@ struct ContentView: View {
         let n = model.connectedCameras.count
         let calibrated = model.connectedCameras.allSatisfy { model.calibrations[$0.id]?.markerSeenAt != nil }
         return "\(n) camera\(n == 1 ? "" : "s")" + (n > 0 ? (calibrated ? " · calibrated" : " · not calibrated") : "")
-    }
-
-    @ViewBuilder private var bannerView: some View {
-        if let banner = model.banner {
-            HStack {
-                Text(banner)
-                Button("Dismiss", systemImage: "xmark") { model.banner = nil }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 10)
-            .glassEffect(.regular, in: .capsule)
-            .padding(.bottom, 16)
-        }
     }
 }
 
@@ -126,40 +116,55 @@ struct RecordButton: View {
         .buttonStyle(.glassProminent)
         .tint(.red)
         .disabled(model.connectedCameras.isEmpty)
-        .help(model.recordingTake == nil ? "Start recording on every camera (⌘R)" : "Stop recording (⌘R)")
+        .help(model.connectedCameras.isEmpty ? "Connect a camera to record"
+              : model.recordingTake == nil ? "Start recording on every camera (⌘R)" : "Stop recording (⌘R)")
     }
 }
 
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
+    @State private var cameraToForget: CameraState?
 
     var body: some View {
         List {
             Section("Cameras") {
                 ForEach(model.cameras) { cam in
-                    HStack(spacing: 10) {
-                        Circle().fill(CameraColors.color(cam.colorIndex)).frame(width: 10, height: 10)
+                    HStack(spacing: Metrics.small + 2) {
+                        Circle().fill(cam.connected ? CameraColors.color(cam.colorIndex) : Color.secondary.opacity(0.4))
+                            .frame(width: 10, height: 10)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(cam.name).fontWeight(.semibold)
+                                .foregroundStyle(cam.connected ? .primary : .secondary)
                             Text(cam.connected ? "\(cam.placement) · \(cam.isPad ? "iPad" : "iPhone")" : "Disconnected")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.caption).foregroundStyle(cam.connected ? Color.secondary : Color.orange)
                         }
                         Spacer()
-                        if let s = cam.status, s.battery >= 0 {
-                            Text("\(Int(s.battery * 100))%").font(.caption).foregroundStyle(.secondary)
+                        if let s = cam.status, s.battery >= 0, cam.connected {
+                            Label("\(Int(s.battery * 100))%", systemImage: batterySymbol(s.battery))
+                                .labelStyle(.titleAndIcon)
+                                .font(.caption).monospacedDigit()
+                                .foregroundStyle(s.battery < 0.2 ? Color.red : Color.secondary)
+                                .help(s.battery < 0.2 ? "Battery low — plug this device in" : "Battery")
                         }
                     }
+                    .padding(.vertical, 2)
+                    .accessibilityElement(children: .combine)
                     .contextMenu {
                         Menu("Placement") {
                             ForEach(["Front", "Left", "Back", "Right", "Face"], id: \.self) { p in
                                 Button(p) { model.setPlacement(cam.id, p) }
                             }
                         }
-                        Button("Forget This Device", role: .destructive) { model.forget(cam.id) }
+                        Divider()
+                        Button("Forget This Device…", role: .destructive) { cameraToForget = cam }
                     }
+                }
+                if model.cameras.isEmpty {
+                    Text("No cameras paired").foregroundStyle(.secondary)
                 }
                 Button("Add a Phone…", systemImage: "plus") { model.setPairingWindow(open: true) }
                     .buttonStyle(.borderless)
+                    .help("Pair an iPhone or iPad running Effigy Camera (⇧⌘N)")
             }
             Section("Takes") {
                 ForEach(model.takes.prefix(8), id: \.name) { take in
@@ -181,6 +186,23 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        .confirmationDialog("Forget \(cameraToForget?.name ?? "this device")?",
+                            isPresented: Binding(get: { cameraToForget != nil }, set: { if !$0 { cameraToForget = nil } }),
+                            presenting: cameraToForget) { cam in
+            Button("Forget", role: .destructive) { model.forget(cam.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("It will need to pair again with a new code. Takes it already recorded are kept.")
+        }
+    }
+
+    private func batterySymbol(_ level: Float) -> String {
+        switch level {
+        case ..<0.2: return "battery.0percent"
+        case ..<0.5: return "battery.25percent"
+        case ..<0.8: return "battery.50percent"
+        default: return "battery.100percent"
+        }
     }
 }
 
@@ -188,7 +210,7 @@ struct AddPhoneSheet: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: Metrics.content) {
             Image(systemName: "iphone.radiowaves.left.and.right")
                 .font(.system(size: 40))
                 .foregroundStyle(.secondary)
@@ -207,11 +229,40 @@ struct AddPhoneSheet: View {
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
                 ProgressView().controlSize(.small)
+                Text("Not showing up? Check both are on the same Wi-Fi and that Local Network access is allowed for Effigy Camera.")
+                    .font(.caption).foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
             }
             Button("Cancel") { model.setPairingWindow(open: false) }
                 .keyboardShortcut(.cancelAction)
+                .padding(.top, Metrics.small)
         }
-        .padding(32)
+        .padding(Metrics.large + 8)
         .frame(width: 420)
+    }
+}
+
+/// Background work in the toolbar: processing, final passes and batch sends.
+struct ActivityIndicator: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let text = activity {
+            HStack(spacing: Metrics.small) {
+                ProgressView().controlSize(.small)
+                Text(text).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+            }
+            .padding(.horizontal, Metrics.small)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var activity: String? {
+        if let p = model.libraryProgress { return "Processing \(min(p.done + 1, p.total)) of \(p.total)…" }
+        if let running = model.finalPassProgress.first {
+            return "Final pass on \(running.key) — \(Int(running.value * 100))%"
+        }
+        if model.processing { return "Processing take…" }
+        return nil
     }
 }

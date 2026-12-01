@@ -50,7 +50,7 @@ struct PreviewStage: View {
                     stage(camera: nil)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .clipShape(RoundedRectangle(cornerRadius: Metrics.panelRadius))
         }
         .overlay(alignment: .topLeading) { layerBar(cam) }
         .task(id: info.name) { await loadFootage() }
@@ -92,7 +92,7 @@ struct PreviewStage: View {
         }
         return SceneStage(frame: frame, rest: take.rest, layers: model.previewLayers, lens: lens,
                           characterPath: model.settings.previewCharacterPath,
-                          characterError: { model.previewMessage = $0 })
+                          characterError: { model.notify(.warning, "Couldn't use that character", $0, action: nil) })
     }
 
     private func layerBar(_ cam: CameraFootage?) -> some View {
@@ -121,16 +121,8 @@ struct PreviewStage: View {
         }
         .toggleStyle(.button)
         .controlSize(.small)
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .glassEffect(.regular, in: .capsule)
-        .padding(10)
-        .overlay(alignment: .bottomLeading) {
-            if let msg = model.previewMessage {
-                Text(msg).font(.caption).padding(8).glassEffect(.regular, in: .rect(cornerRadius: 8))
-                    .offset(y: 44).padding(.leading, 10)
-                    .onTapGesture { model.previewMessage = nil }
-            }
-        }
+        .chip()
+        .padding(Metrics.medium)
     }
 
     private func chooseCharacter() {
@@ -138,7 +130,6 @@ struct PreviewStage: View {
         panel.message = "Choose a rigged character (.usdz, .scn or .dae) with UE5 Mannequin or MetaHuman bone names"
         panel.allowedContentTypes = ["usdz", "usd", "usdc", "scn", "dae"].compactMap { UTType(filenameExtension: $0) }
         if panel.runModal() == .OK, let url = panel.url {
-            model.previewMessage = nil
             model.settings.previewCharacterPath = url.path
             model.saveSettings()
         }
@@ -306,7 +297,7 @@ struct SceneStage: NSViewRepresentable {
                 do {
                     loaded = try ImportedCharacter(url: URL(fileURLWithPath: path))
                 } catch {
-                    onError("Couldn't use that character: \(error.localizedDescription) Showing the mannequin.")
+                    onError("\(error.localizedDescription) Showing the built-in mannequin instead.")
                 }
             }
             character = loaded

@@ -42,7 +42,9 @@ final class AppModel {
     var pairingSheetOpen = false
     var pairingCode: String?
     var pairingDeviceName: String?
-    var banner: String?
+
+    /// Successes, warnings and errors shown at the bottom right (see Feedback.swift).
+    var notices: [Notice] = []
 
     // Live
     var live: LiveEngine.Published?
@@ -56,12 +58,10 @@ final class AppModel {
     var library: [LibraryEntry] = []
     var librarySelection: Set<LibraryEntry.ID> = []
     var libraryProgress: (done: Int, total: Int)?
-    var libraryMessage: String?
 
     // Take preview
     var previewLayers = PreviewLayers()
     var previewCameraID: String?
-    var previewMessage: String?
 
     // Takes
     var takes: [TakeInfo] = []
@@ -69,14 +69,12 @@ final class AppModel {
     var processed: ProcessedTake?
     var processing = false
     var playhead = 0
-    var lastExport: String?
 
     // Phase 3: audio, Live Link Face, Live Link
     var audioLevel: AudioCapture.Level?
     var audioInputs: [AudioCapture.InputDevice] = []
     var audioError: String?
     var faceReply: String?
-    var pluginMessage: String?
 
     // Phase 4: final pass per take (0…1 while running)
     var finalPassProgress: [String: Double] = [:]
@@ -161,17 +159,24 @@ final class AppModel {
     }
 
     func newSession(named name: String) {
-        let clean = UnrealInbox.safeName(name.trimmingCharacters(in: .whitespaces))
-        guard !clean.isEmpty else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+        let clean = UnrealInbox.safeName(trimmed)
+        let existed = SessionStore.load(clean) != nil
         session = SessionStore.load(clean) ?? SessionStore.createSession(named: clean, performer: settings.characterName)
         settings.lastSession = clean
         settings.save()
         loadSessionState()
         for cam in cameras where cam.connected { assign(cam.id) }
+        notify(existed ? .info : .success, existed ? "Opened \(clean)" : "Created \(clean)",
+               existed ? "A session with that name already existed, so it was opened." : "Calibrate before recording: cameras are lined up per session.")
     }
 
     func openSession(_ name: String) {
-        guard let s = SessionStore.load(name) else { return }
+        guard let s = SessionStore.load(name) else {
+            notify(.error, "Couldn't open \(name)", "Its session.json is missing or unreadable.")
+            return
+        }
         session = s
         settings.lastSession = name
         settings.save()
@@ -189,10 +194,13 @@ final class AppModel {
     func installAutoImport() {
         do {
             let isNew = try UnrealInbox.installAutoImport(projectPath: settings.unrealProjectPath)
-            pluginMessage = isNew ? "Installed. Restart Unreal once to load it; after that, takes you send are imported while the editor is open."
-                : "Up to date. Takes you send are imported while the editor is open."
+            if isNew {
+                notify(.success, "Auto-import installed", "Restart Unreal once to load it. After that, takes you send are imported while the editor is open.")
+            } else {
+                notify(.success, "Auto-import is up to date")
+            }
         } catch {
-            pluginMessage = error.localizedDescription
+            notify(.error, "Couldn't install auto-import", error.localizedDescription, action: .openSettings)
         }
     }
 
@@ -207,9 +215,11 @@ final class AppModel {
     func installLiveLinkPlugin() {
         do {
             let url = try UnrealPlugin.install(projectPath: settings.unrealProjectPath)
-            pluginMessage = "Installed in \(url.path). Reopen the project in Unreal and let it rebuild, then add the Effigy source in Window → Live Link."
+            notify(.success, "Live Link plugin installed",
+                   "Reopen the project in Unreal and let it rebuild, then add the Effigy source in Window → Live Link.",
+                   action: .showInFinder(url))
         } catch {
-            pluginMessage = error.localizedDescription
+            notify(.error, "Couldn't install the Live Link plugin", error.localizedDescription, action: .openSettings)
         }
     }
 
@@ -234,6 +244,8 @@ final class AppModel {
     }
 
     func forget(_ id: String) {
+        let name = cameras.first { $0.id == id }?.name ?? "The device"
+        defer { notify(.info, "\(name) forgotten", "Pair it again from Add a Phone to use it.") }
         hub.forget(id)
         cameras.removeAll { $0.id == id }
         session.cameras[id] = nil
@@ -255,10 +267,14 @@ final class AppModel {
             update(id) { $0.connected = false; $0.preview = nil }
             engine.remove(device: id)
             if let name = cameras.first(where: { $0.id == id })?.name {
-                banner = "\(name) disconnected" + (reason.map { ": \($0)" } ?? ".")
+                let during = recordingTake != nil
+                notify(during ? .error : .warning, "\(name) disconnected",
+                       (reason.map { "\($0). " } ?? "") + (during
+                        ? "It keeps recording on the device; its files arrive when it reconnects."
+                        : "Check it's on the same Wi-Fi with Effigy Camera open."))
             }
         case .rejected(let reason):
-            banner = reason
+            notify(.warning, "A device couldn't connect", reason)
         case .status(let id, let s):
             let unc = hub.link(id).map { $0.clock.uncertainty * 1000 } ?? .infinity
             update(id) { $0.status = s; $0.clockUncertaintyMS = unc }
@@ -275,10 +291,17 @@ final class AppModel {
             if pendingFiles[key]?.isEmpty == true {
                 pendingFiles[key] = nil
                 let stillWaiting = pendingFiles.keys.contains { $0.hasPrefix(take + "|") }
-                if !stillWaiting, settings.finalPassAutomatically { runFinalPass(take) }
+                if !stillWaiting {
+                    if settings.finalPassAutomatically {
+                        runFinalPass(take)
+                    } else {
+                        notify(.success, "All recordings received for \(take)", "Run the final pass from the take's inspector for the best result.",
+                               action: .openTake(take))
+                    }
+                }
             }
         case .listenerFailed(let reason):
-            banner = "Effigy can't listen for cameras: \(reason)"
+            notify(.error, "Effigy can't listen for cameras", reason + " Check that Local Network access is on for Effigy in System Settings → Privacy & Security.")
         case .skeleton, .preview:
             break
         }
@@ -294,8 +317,10 @@ final class AppModel {
         }
         assign(h.deviceID)
         hub.send(.setPreview(fps: settings.previewFPS, maxWidth: 640), to: h.deviceID)
+        let wasPairing = pairingSheetOpen
         if pairingSheetOpen { setPairingWindow(open: false) }
-        banner = nil
+        let name = cameras.first { $0.id == h.deviceID }?.name ?? "Camera"
+        notify(.success, wasPairing ? "\(name) paired" : "\(name) connected", h.name)
     }
 
     /// Gives a camera its letter and colour (kept per session) and tells the device.
@@ -350,7 +375,7 @@ final class AppModel {
     func startRecording() {
         let cams = connectedCameras
         guard !cams.isEmpty else {
-            banner = "Connect a camera first."
+            notify(.warning, "No cameras connected", "Connect at least one camera before recording.", action: .addPhone)
             return
         }
         var name = UnrealInbox.safeName(takeName.trimmingCharacters(in: .whitespaces))
@@ -381,6 +406,14 @@ final class AppModel {
         recordingTake = name
         recordingStartedAt = Date()
         hub.broadcast(.startTake(take: name))
+        var notes: [String] = []
+        if calibrations.isEmpty && cams.count > 1 { notes.append("Cameras aren't calibrated, so they can't be combined well.") }
+        if settings.audioEnabled && !audio.running { notes.append("The dialogue mic isn't running.") }
+        if notes.isEmpty {
+            notify(.info, "Recording \(name)", "\(cams.count) camera\(cams.count == 1 ? "" : "s")" + (info.audioFile != nil ? " and dialogue." : "."))
+        } else {
+            notify(.warning, "Recording \(name)", notes.joined(separator: " "), action: .openSettings)
+        }
     }
 
     func stopRecording() {
@@ -413,6 +446,8 @@ final class AppModel {
                 self.takeName = self.nextTakeName(base: name.replacingOccurrences(of: #"_\d+$"#, with: "", options: .regularExpression))
                 self.selectedTake = name
                 self.process(name)
+                self.notify(.success, "Saved \(name)", "Processing now. Full-quality video arrives from each camera in the background.",
+                            action: .openTake(name))
             }
         }
     }
@@ -460,7 +495,10 @@ final class AppModel {
     func runFinalPass(_ take: String) {
         guard finalPassProgress[take] == nil else { return }
         let folder = SessionStore.takeFolder(session.name, take)
-        guard let info = SessionStore.read(TakeInfo.self, folder.appendingPathComponent("take.json")) else { return }
+        guard let info = SessionStore.read(TakeInfo.self, folder.appendingPathComponent("take.json")) else {
+            notify(.error, "Couldn't find \(take)", "Its take.json is missing from the session folder.")
+            return
+        }
         finalPassProgress[take] = 0
         let devices = info.devices
         Task { [weak self] in
@@ -494,14 +532,23 @@ final class AppModel {
                 : " Read finger curls from \(handFrames) frames."
             if !missing.isEmpty { note += " Skipped: \(missing.joined(separator: ", "))." }
             let finalNote = note
+            let allSkipped = missing.count == devices.count
             await MainActor.run {
                 guard let self else { return }
                 self.finalPassProgress[take] = nil
                 var updated = SessionStore.read(TakeInfo.self, folder.appendingPathComponent("take.json")) ?? info
-                updated.finalPassDone = true
+                updated.finalPassDone = !allSkipped
                 updated.finalPassNote = finalNote
                 self.save(updated)
                 if self.selectedTake == take { self.process(take) }
+                if allSkipped {
+                    self.notify(.error, "Final pass couldn't run on \(take)",
+                                "No camera's full recording is here yet. " + finalNote, action: .runFinalPass(take))
+                } else if !missing.isEmpty {
+                    self.notify(.warning, "Final pass finished for \(take), with gaps", finalNote, action: .openTake(take))
+                } else {
+                    self.notify(.success, "Final pass finished for \(take)", finalNote, action: .openTake(take))
+                }
             }
         }
     }
@@ -602,7 +649,12 @@ final class AppModel {
                     updated.duration = result.duration
                 } else {
                     updated.status = .failed
-                    updated.note = "No body was tracked in this take."
+                    updated.note = info.devices.isEmpty
+                        ? "No camera recordings were saved with this take."
+                        : "No body was tracked in this take. Check that the performer was in view of at least one camera."
+                    if info.status != .failed {
+                        self.notify(.error, "Couldn't solve \(take)", updated.note, action: .reprocess(take))
+                    }
                 }
                 self.save(updated)
                 if self.selectedTake == take {
@@ -630,12 +682,19 @@ final class AppModel {
             }
             let url = try UnrealInbox.send(p, assetName: assetName(for: take), session: session.name,
                                            projectPath: settings.unrealProjectPath, extras: extras)
-            lastExport = restartNote ?? (settings.autoImport
-                ? "Sent. Unreal imports it while the editor is open\(settings.retargetToMetaHuman ? " and retargets it to your MetaHuman" : "")."
-                : "Sent to \(url.deletingLastPathComponent().path). In Unreal run Inbox/import_inbox.py.")
+            if let restartNote {
+                notify(.warning, "Sent \(take) — restart Unreal", restartNote)
+            } else if settings.autoImport {
+                notify(.success, "Sent \(take) to Unreal",
+                       "It's imported while the editor is open" + (settings.retargetToMetaHuman ? " and retargeted to your MetaHuman." : "."))
+            } else {
+                notify(.success, "Sent \(take) to the Unreal inbox", "In Unreal run Inbox/import_inbox.py.",
+                       action: .showInFinder(url))
+            }
             if var info = selectedTakeInfo { info.exportedAs = url.lastPathComponent; save(info) }
         } catch {
-            lastExport = error.localizedDescription
+            notify(.error, "Couldn't send \(take) to Unreal", error.localizedDescription,
+                   action: settings.unrealProjectPath.isEmpty ? .openSettings : nil)
         }
     }
 
@@ -643,9 +702,9 @@ final class AppModel {
         guard let p = processed, let take = selectedTake else { return }
         do {
             try Exporter.write(p, name: assetName(for: take), format: format, to: url)
-            lastExport = "Saved \(url.lastPathComponent)."
+            notify(.success, "Exported \(url.lastPathComponent)", nil, action: .showInFinder(url))
         } catch {
-            lastExport = error.localizedDescription
+            notify(.error, "Couldn't export \(take)", error.localizedDescription)
         }
     }
 

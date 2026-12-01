@@ -1,4 +1,5 @@
 import AppKit
+import EffigyKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -11,7 +12,7 @@ struct SettingsView: View {
             Tab("Unreal", systemImage: "cube") { unreal }
             Tab("Face & Audio", systemImage: "waveform") { faceAudio }
         }
-        .frame(width: 560, height: 520)
+        .frame(width: 600, height: 600)
         .onChange(of: model.settings) { old, new in
             let audioChanged = old.audioEnabled != new.audioEnabled || old.audioDeviceUID != new.audioDeviceUID
             model.saveSettings(restartAudio: audioChanged)
@@ -45,12 +46,19 @@ struct SettingsView: View {
             Section("Project") {
                 LabeledContent("Project") {
                     HStack {
-                        Text(model.settings.unrealProjectPath.isEmpty ? "Not chosen" : model.settings.unrealProjectPath)
+                        Text(model.settings.unrealProjectPath.isEmpty ? "Not chosen"
+                             : (model.settings.unrealProjectPath as NSString).lastPathComponent)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .foregroundStyle(.secondary)
+                            .help(model.settings.unrealProjectPath)
                         Button("Choose…") { chooseProject() }
                     }
+                }
+                if model.settings.unrealProjectPath.isEmpty {
+                    StatusLine(kind: .warning, text: "Choose a project to send takes to Unreal.")
+                } else if !FileManager.default.fileExists(atPath: model.settings.unrealProjectPath) {
+                    StatusLine(kind: .error, text: "The project isn't at that path anymore. Choose it again.")
                 }
                 TextField("Character name", text: $model.settings.characterName)
                 Text("Exports are named A_<Character>_<Take>, for example A_\(model.settings.characterName)_SwordSlash_03.")
@@ -58,10 +66,18 @@ struct SettingsView: View {
             }
             Section {
                 Toggle("Import into Unreal automatically", isOn: $model.settings.autoImport)
-                Button("Install Auto-Import in Project") { model.installAutoImport() }
-                    .disabled(model.settings.unrealProjectPath.isEmpty)
-                if let msg = model.pluginMessage {
-                    Text(msg).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                LabeledContent("Auto-import plugin") {
+                    HStack {
+                        if UnrealInbox.isAutoImportInstalled(projectPath: model.settings.unrealProjectPath) {
+                            Label("Installed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        } else {
+                            Text("Not installed").foregroundStyle(.secondary)
+                        }
+                        Button(UnrealInbox.isAutoImportInstalled(projectPath: model.settings.unrealProjectPath) ? "Update" : "Install") {
+                            model.installAutoImport()
+                        }
+                        .disabled(model.settings.unrealProjectPath.isEmpty)
+                    }
                 }
                 Toggle("Retarget takes to a MetaHuman", isOn: $model.settings.retargetToMetaHuman)
                 if model.settings.retargetToMetaHuman {
@@ -87,9 +103,6 @@ struct SettingsView: View {
                 TextField("Subject name", text: $model.settings.liveLinkSubject)
                 Button("Install Live Link Plugin in Project") { model.installLiveLinkPlugin() }
                     .disabled(model.settings.unrealProjectPath.isEmpty)
-                if let msg = model.pluginMessage {
-                    Text(msg).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                }
                 Text("In Unreal: Window → Live Link → + Source → Effigy. Use 127.0.0.1 when Unreal runs on this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -109,7 +122,7 @@ struct SettingsView: View {
                 .disabled(!model.settings.audioEnabled)
                 AudioMeter(level: model.audioLevel)
                 if let err = model.audioError {
-                    Text(err).font(.caption).foregroundStyle(.orange)
+                    StatusLine(kind: .error, text: err)
                 }
             }
             Section("Live Link Face") {
@@ -118,6 +131,9 @@ struct SettingsView: View {
                 TextField("OSC port", value: $model.settings.facePort, format: .number.grouping(.never))
                 TextField("Start command", text: $model.settings.faceStartAddress)
                 TextField("Stop command", text: $model.settings.faceStopAddress)
+                if model.settings.faceEnabled && model.settings.faceHost.isEmpty {
+                    StatusLine(kind: .warning, text: "Enter the face device's IP address, shown in Live Link Face's OSC settings.")
+                }
                 if let reply = model.faceReply {
                     LabeledContent("Last reply", value: reply)
                 }

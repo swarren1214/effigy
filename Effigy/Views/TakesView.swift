@@ -12,15 +12,25 @@ struct TakesView: View {
         HSplitView {
             List(selection: Binding(get: { model.selectedTake }, set: { model.select($0) })) {
                 ForEach(model.takes, id: \.name) { take in
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text(take.name).fontWeight(.semibold)
-                            Spacer()
-                            Text(String(repeating: "★", count: take.rating)).foregroundStyle(.yellow)
+                    HStack(spacing: Metrics.small) {
+                        statusIcon(take)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(take.name).fontWeight(.semibold).lineLimit(1)
+                                Spacer()
+                                Text(String(repeating: "★", count: take.rating)).foregroundStyle(.yellow).font(.caption)
+                            }
+                            Text(subtitle(take)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
-                        Text(subtitle(take)).font(.caption).foregroundStyle(.secondary)
                     }
+                    .padding(.vertical, 2)
                     .tag(take.name)
+                }
+            }
+            .overlay {
+                if model.takes.isEmpty {
+                    ContentUnavailableView("No takes", systemImage: "film.stack",
+                                           description: Text("Takes you record in this session appear here."))
                 }
             }
             .frame(minWidth: 200, idealWidth: 230, maxWidth: 300)
@@ -40,17 +50,51 @@ struct TakesView: View {
                 } else if model.processing {
                     ProgressView("Processing take…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let info = model.selectedTakeInfo, info.status == .failed {
-                    ContentUnavailableView("This take couldn't be solved", systemImage: "figure.stand",
-                                           description: Text(info.note ?? "No body was tracked."))
+                    ContentUnavailableView {
+                        Label("This take couldn't be solved", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(info.note ?? "No body was tracked.")
+                    } actions: {
+                        Button("Try Again") { model.select(info.name) }
+                        if info.finalPassDone != true {
+                            Button("Run Final Pass") { model.runFinalPass(info.name) }
+                                .disabled(model.finalPassProgress[info.name] != nil)
+                        }
+                    }
                 } else {
                     ContentUnavailableView("No take selected", systemImage: "film.stack",
                                            description: Text("Record a take on the Live tab, or pick one on the left."))
                 }
             }
-            .padding(16)
+            .padding(Metrics.content)
             .frame(minWidth: 500)
         }
         .onDisappear { stop() }
+    }
+
+    @ViewBuilder private func statusIcon(_ t: TakeInfo) -> some View {
+        Group {
+            if model.finalPassProgress[t.name] != nil || t.status == .processing || t.status == .receiving {
+                ProgressView().controlSize(.mini)
+            } else if t.status == .failed {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            } else if t.exportedAs != nil {
+                Image(systemName: "paperplane.fill").foregroundStyle(.secondary)
+            } else {
+                Image(systemName: "film").foregroundStyle(.tertiary)
+            }
+        }
+        .frame(width: 16)
+        .help(statusHelp(t))
+    }
+
+    private func statusHelp(_ t: TakeInfo) -> String {
+        if model.finalPassProgress[t.name] != nil { return "Final pass running" }
+        switch t.status {
+        case .processing, .receiving: return "Processing"
+        case .failed: return t.note ?? "Couldn't be solved"
+        default: return t.exportedAs != nil ? "Sent to Unreal" : "Ready"
+        }
     }
 
     private func subtitle(_ t: TakeInfo) -> String {
@@ -169,8 +213,8 @@ struct TimelineStrip: View {
                 seek(max(0, min(take.frames.count - 1, Int(f * CGFloat(take.frames.count - 1)))))
             })
         }
-        .padding(12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        .padding(Metrics.medium)
+        .glassEffect(.regular, in: .rect(cornerRadius: Metrics.cardRadius))
         .accessibilityLabel("Timeline")
     }
 
@@ -227,7 +271,13 @@ struct TakeInspector: View {
                     if let p = model.finalPassProgress[info.name] {
                         ProgressView("Checking every frame with Vision…", value: p)
                     } else {
-                        if let note = info.finalPassNote { Text(note).font(.callout) }
+                        if let note = info.finalPassNote {
+                            StatusLine(kind: info.finalPassDone == true ? (note.contains("Skipped") ? .warning : .success) : .warning,
+                                       text: note)
+                        } else {
+                            Text("Uses each camera's full recording to fill lost joints and read the fingers.")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
                         Button(info.finalPassDone == true ? "Run Final Pass Again" : "Run Final Pass") { model.runFinalPass(info.name) }
                     }
                     if info.audioFile != nil {
@@ -239,35 +289,51 @@ struct TakeInspector: View {
                 }
                 Section("Quality") {
                     if let q = info.quality {
-                        LabeledContent("Bone stretch before solve", value: String(format: "%.1f cm", q.boneStretchCM))
-                        LabeledContent("Foot slide while planted", value: String(format: "%.1f cm/s", q.footSlideCMPerSecond))
-                        LabeledContent("Side swaps dropped", value: "\(q.swapsDropped)")
+                        qualityRow("Bone stretch before solve", String(format: "%.1f cm", q.boneStretchCM), warn: q.boneStretchCM > 4)
+                        qualityRow("Foot slide while planted", String(format: "%.1f cm/s", q.footSlideCMPerSecond), warn: q.footSlideCMPerSecond > 3)
+                        qualityRow("Side swaps dropped", "\(q.swapsDropped)", warn: q.swapsDropped > 20)
                     } else {
                         Text(model.processing ? "Measuring…" : "—").foregroundStyle(.secondary)
                     }
                 }
                 Section("Export") {
                     LabeledContent("Asset name", value: model.assetName(for: info.name))
-                    Button("Send to Unreal Inbox") { model.sendSelectedToUnreal() }
-                        .buttonStyle(.glassProminent)
-                        .disabled(model.processed == nil || model.settings.unrealProjectPath.isEmpty)
+                    if let sent = info.exportedAs {
+                        StatusLine(kind: .success, text: "Sent to Unreal as \(sent)")
+                    }
+                    Button(info.exportedAs == nil ? "Send to Unreal" : "Send Again", systemImage: "paperplane") {
+                        model.sendSelectedToUnreal()
+                    }
+                    .buttonStyle(.glassProminent)
+                    .disabled(model.processed == nil || model.settings.unrealProjectPath.isEmpty)
                     if model.settings.unrealProjectPath.isEmpty {
-                        SettingsLink { Text("Choose your Unreal project in Settings") }
+                        StatusLine(kind: .warning, text: "Choose your Unreal project to send takes.")
+                        SettingsLink { Text("Open Settings…") }
+                    } else if model.processed == nil {
+                        Text(model.processing ? "Available when processing finishes." : "Nothing to send yet.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     Picker("Format", selection: $format) {
                         ForEach(ExportFormat.allCases) { Text($0.title).tag($0) }
                     }
-                    Button("Export File…") { exportFile(info) }
+                    Button("Export File…", systemImage: "square.and.arrow.up") { exportFile(info) }
                         .disabled(model.processed == nil)
-                    if let msg = model.lastExport {
-                        Text(msg).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                    }
                 }
             }
             .formStyle(.grouped)
         } else {
             ContentUnavailableView("No take selected", systemImage: "slider.horizontal.3")
         }
+    }
+
+    private func qualityRow(_ title: String, _ value: String, warn: Bool) -> some View {
+        LabeledContent(title) {
+            HStack(spacing: Metrics.xSmall) {
+                if warn { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+                Text(value).monospacedDigit()
+            }
+        }
+        .help(warn ? "Higher than usual — check camera placement and calibration." : "")
     }
 
     private func cleanupToggle(_ title: String, _ key: WritableKeyPath<CleanupSettings, Bool>,

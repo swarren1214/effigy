@@ -4,11 +4,12 @@ import SwiftUI
 
 struct CalibrationView: View {
     @Environment(AppModel.self) private var model
+    @State private var confirmReset = false
 
     var body: some View {
         let cal = model.calibration
-        HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 12) {
+        HStack(alignment: .top, spacing: Metrics.content) {
+            VStack(alignment: .leading, spacing: Metrics.medium) {
                 Text("Line up the cameras").font(.title2.bold())
                 Text("Three steps, about a minute. Calibration is saved with the session until a camera moves.")
                     .foregroundStyle(.secondary)
@@ -32,18 +33,31 @@ struct CalibrationView: View {
                     cal.startTPose()
                 }
                 if let msg = cal.message {
-                    Text(msg).foregroundStyle(.secondary)
+                    StatusLine(kind: cal.messageKind, text: msg)
+                        .padding(.horizontal, Metrics.xSmall)
+                }
+                if model.connectedCameras.isEmpty {
+                    StatusLine(kind: .warning, text: "Connect your cameras before calibrating.")
+                } else if model.connectedCameras.count < 2 {
+                    StatusLine(kind: .info, text: "The walk step needs two or more cameras. With one camera, do steps 1 and 3.")
                 }
                 Spacer()
                 HStack {
                     Button("Print Floor Marker…", systemImage: "printer") { cal.printMarker() }
+                        .help("Print the 20 cm marker. Check it measures exactly 20 cm after printing.")
                     Spacer()
-                    Button("Start Over") { cal.reset() }
+                    Button("Start Over…") { confirmReset = true }
                 }
             }
             .frame(width: 320)
+            .confirmationDialog("Start calibration over?", isPresented: $confirmReset) {
+                Button("Start Over", role: .destructive) { cal.reset() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The current calibration stays in use until you finish the new one.")
+            }
 
-            VStack(spacing: 16) {
+            VStack(spacing: Metrics.content) {
                 RoomMap()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 Table(cal.rows) {
@@ -68,9 +82,10 @@ struct CalibrationView: View {
                     }
                 }
                 .frame(height: 180)
+                .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius))
             }
         }
-        .padding(16)
+        .padding(Metrics.content)
     }
 
     private func name(_ id: String) -> String { model.cameras.first { $0.id == id }?.name ?? "?" }
@@ -96,7 +111,7 @@ struct StepCard: View {
     var action: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: Metrics.medium) {
             ZStack {
                 Circle().fill(done ? Color.green : (active ? Color.accentColor : Color.secondary.opacity(0.25)))
                     .frame(width: 28, height: 28)
@@ -108,19 +123,23 @@ struct StepCard: View {
             }
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
-                Text("\(number) · \(title)").font(.headline)
+                Text(title).font(.headline)
                 Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if let progress {
                     ProgressView(value: progress)
                 }
-                Button(actionTitle, action: action)
+                Button(done && !active ? "Run Again" : actionTitle, action: action)
                     .buttonStyle(.glass)
                     .disabled(disabled || (active && progress != nil))
+                    .padding(.top, 2)
             }
         }
-        .padding(14)
+        .padding(Metrics.medium + 2)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(active ? .regular.tint(.accentColor) : .regular, in: .rect(cornerRadius: 16))
+        .glassEffect(active ? .regular.tint(.accentColor) : .regular, in: .rect(cornerRadius: Metrics.cardRadius))
+        .opacity(disabled && !done ? 0.6 : 1)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Step \(number), \(title)\(done ? ", done" : "")")
     }
 }
 
@@ -179,10 +198,9 @@ struct RoomMap: View {
                 ctx.fill(Path(ellipseIn: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)), with: .color(.white))
             }
         }
-        .background(Color(white: 0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 18))
+        .panel()
         .overlay(alignment: .topLeading) {
-            Text("Room, from above").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(12)
+            Text("Room, from above").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(Metrics.medium)
         }
         .accessibilityLabel("Top-down map of the cameras around the floor marker")
     }

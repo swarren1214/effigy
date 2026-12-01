@@ -27,6 +27,8 @@ final class CalibrationController {
     var tposeActive = false
     var progress: Double = 0
     var message: String?
+    /// How the message should look: progress, a result, or something to fix.
+    var messageKind: Notice.Kind = .info
     var markerDone = false
     var walkDone = false
     var tposeDone = false
@@ -53,6 +55,7 @@ final class CalibrationController {
         markerActive = true
         markerDone = false
         message = "Point every camera at the floor marker."
+        messageKind = .info
         model?.sendToCameras(.calibrateMarker(on: true))
     }
 
@@ -80,7 +83,9 @@ final class CalibrationController {
         }
         model.setCalibrations(cals)
         markerDone = missing.isEmpty
-        message = missing.isEmpty ? "All cameras share the floor." : "\(missing.joined(separator: ", ")) didn't see the marker."
+        message = missing.isEmpty ? "All cameras share the floor." : "\(missing.joined(separator: ", ")) didn't see the marker. Turn them toward it and run step 1 again."
+        messageKind = missing.isEmpty ? .success : .warning
+        if missing.isEmpty { model.notify(.success, "Floor marker done", "Next, walk a slow loop around the marker.") }
         if markerDone { step = .walk }
     }
 
@@ -93,6 +98,7 @@ final class CalibrationController {
         walkPath = []
         progress = 0
         message = "Walk a slow loop around the marker."
+        messageKind = .info
         model.engine.startCollecting()
         countdown(seconds: 10) { [weak self] in self?.finishWalk() }
     }
@@ -107,7 +113,8 @@ final class CalibrationController {
                 self.walkActive = false
                 self.walkPath = fused.map { $0[.hips] }
                 guard let refined else {
-                    self.message = "Not enough of the walk was seen by two cameras at once. Try again."
+                    self.message = "Not enough of the walk was seen by two cameras at once. Stay where at least two cameras can see you and try again."
+                    self.messageKind = .warning
                     return
                 }
                 model.setCalibrations(refined)
@@ -115,6 +122,10 @@ final class CalibrationController {
                 self.step = .tpose
                 let worst = refined.values.compactMap(\.walkFitCM).max() ?? 0
                 self.message = String(format: "Cameras agree to within %.1f cm.", worst)
+                self.messageKind = worst > 3 ? .warning : .success
+                model.notify(worst > 3 ? .warning : .success, "Walk calibration done",
+                             worst > 3 ? String(format: "Cameras disagree by up to %.1f cm. Check none moved, then run it again.", worst)
+                                       : "Next, hold a T-pose to measure bone lengths.")
             }
         }
     }
@@ -158,6 +169,7 @@ final class CalibrationController {
         tposeDone = false
         progress = 0
         message = "Hold a T-pose: arms straight out, feet apart."
+        messageKind = .info
         model.engine.startCollecting()
         countdown(seconds: 2.5) { [weak self] in self?.finishTPose() }
     }
@@ -171,12 +183,15 @@ final class CalibrationController {
                 guard let self else { return }
                 self.tposeActive = false
                 guard let rest else {
-                    self.message = "Couldn't see the whole body. Step back and try again."
+                    self.message = "Couldn't see the whole body. Step back so every camera sees you head to toe, and try again."
+                    self.messageKind = .warning
                     return
                 }
                 model.setPerformer(rest)
                 self.tposeDone = true
                 self.message = String(format: "Bone lengths saved. Pelvis height %.0f cm.", rest.pelvisHeight * 100)
+                self.messageKind = .success
+                model.notify(.success, "Calibration complete", "Cameras are lined up and bone lengths are saved. You're ready to record.")
             }
         }
     }
@@ -205,6 +220,7 @@ final class CalibrationController {
         tposeActive = false
         step = .marker
         message = nil
+        messageKind = .info
         model?.sendToCameras(.calibrateMarker(on: false))
     }
 
