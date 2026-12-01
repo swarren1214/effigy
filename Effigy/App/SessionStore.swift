@@ -42,6 +42,9 @@ struct AppSettings: Codable, Equatable {
     /// A rigged character file for the preview; "" = the built-in mannequin.
     var previewCharacterPath = ""
 
+    // Mac cameras (webcams) to reopen at launch
+    var macCameraIDs: [String] = []
+
     var retargetSpec: String { retargetToMetaHuman ? metaHumanTarget.trimmingCharacters(in: .whitespaces) : "none" }
 
     init() {}
@@ -74,6 +77,7 @@ struct AppSettings: Codable, Equatable {
         metaHumanTarget = v(.metaHumanTarget, d.metaHumanTarget)
         autoSendRating = v(.autoSendRating, d.autoSendRating)
         previewCharacterPath = v(.previewCharacterPath, d.previewCharacterPath)
+        macCameraIDs = v(.macCameraIDs, d.macCameraIDs)
     }
 
     static var folder: URL {

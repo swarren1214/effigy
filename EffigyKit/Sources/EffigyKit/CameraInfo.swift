@@ -79,6 +79,14 @@ public struct CameraPath: Sendable {
     public var times: [Double]
     public var transforms: [simd_float4x4]
 
+    public init(times: [Double], transforms: [simd_float4x4]) {
+        self.times = times
+        self.transforms = transforms
+    }
+
+    /// A camera that never moves (a Mac webcam): its own space is its camera space.
+    public static var fixed: CameraPath { CameraPath(times: [0], transforms: [matrix_identity_float4x4]) }
+
     public init(frames: [SkeletonFrame]) {
         times = frames.map(\.deviceTime)
         transforms = frames.map(\.cameraTransform)

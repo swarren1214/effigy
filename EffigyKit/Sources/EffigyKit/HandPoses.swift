@@ -83,12 +83,26 @@ public enum HandPoseTrack {
                 let target = r.pose.curls
                 if r.hands.includes(.left) {
                     out[f].left = zip(out[f].left, target).map { $0 + ($1 - $0) * w }
+                    if let b = out[f].leftBends { out[f].leftBends = blend(b, toward: target, w) }
+                    if let s = out[f].leftSpreads { out[f].leftSpreads = s.map { $0 * (1 - w) } }
                 }
                 if r.hands.includes(.right) {
                     out[f].right = zip(out[f].right, target).map { $0 + ($1 - $0) * w }
+                    if let b = out[f].rightBends { out[f].rightBends = blend(b, toward: target, w) }
+                    if let s = out[f].rightSpreads { out[f].rightSpreads = s.map { $0 * (1 - w) } }
                 }
             }
         }
         return out
+    }
+
+    /// Moves measured segment bends toward a pose's curls (curl × each segment's full bend).
+    static func blend(_ bends: [Float], toward curls: [Float], _ w: Float) -> [Float] {
+        bends.enumerated().map { k, v in
+            let d = k / 3, s = k % 3
+            let target = curls[d] * FingerRef.maxBend[d][s]
+            let from = v.isNaN ? target : v
+            return from + (target - from) * w
+        }
     }
 }

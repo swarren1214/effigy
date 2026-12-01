@@ -216,6 +216,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.video";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Effigy records dialogue with each take so it lines up with the motion in Unreal.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Effigy can use cameras attached to this Mac, such as webcams, as extra angles for motion capture.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -248,6 +249,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.video";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Effigy records dialogue with each take so it lines up with the motion in Unreal.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Effigy can use cameras attached to this Mac, such as webcams, as extra angles for motion capture.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",

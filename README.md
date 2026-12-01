@@ -112,6 +112,32 @@ The Takes view shows any mix of three layers (toolbar at the top left of the pre
 
 With Video off it's a free 3D view: drag to orbit, scroll to zoom.
 
+## Accuracy (plan phases A–G)
+
+- **A · Measure:** every take gets an accuracy report (`accuracy.json`, Takes → inspector →
+  Accuracy): how well the solve lines up with each camera's video, bone steadiness, foot slide,
+  share of frames measured by 2+ cameras, and the marker-touch test (touch the floor marker's
+  centre during a take). **Compare With Reference…** imports a BVH of the same performance from
+  another system and reports joint error after lining it up in time and space. Synthetic multi-camera
+  scenes run in `swift test`.
+- **B · Triangulate:** the final pass now also runs Vision's 2D body and hand detection on every
+  frame of every camera (`<Cam>.keypoints`, using the lens data in `<Cam>.camera.json`). With two or
+  more calibrated cameras, each joint is triangulated from where the cameras agree; a camera that
+  disagrees is dropped for that joint.
+- **C · Solve the whole take:** the triangulated points are refined over the whole take at once:
+  robust reprojection in every camera, smooth motion and steady bone lengths. The phones' own 3D
+  only fills joints the 2D detector doesn't have (spine, toes).
+- **D · Calibrate with the body:** **Refine Calibration From This Take** tunes each camera's full
+  position, focal length and lens distortion against the performer, and reports each camera's
+  error before and after.
+- **E · Live:** joint limits (no impossible twists or folds) in every solve, and the live view
+  filters joint angles rather than positions.
+- **F · Fingers:** with a hand seen by two cameras, every finger segment gets its own bend plus
+  a spread, instead of one curl per finger. Held hand poses still override.
+- **G · Mac cameras:** sidebar → **Add a Mac Camera** uses webcams or Continuity Camera as extra
+  angles, tracked on the Mac with Vision and trusted less than phones. Place one in the room by
+  recording a take with your phones and refining calibration from it.
+
 ## Output
 
 Takes are written as glTF binary (`.glb`) on an Effigy skeleton whose bones are named like the

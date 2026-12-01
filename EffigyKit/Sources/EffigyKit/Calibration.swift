@@ -13,6 +13,13 @@ public struct DeviceCalibration: Codable, Sendable {
     public var markerJitterCM: Float
     /// Residual after walk refinement (cm), nil until a walk has been fitted.
     public var walkFitCM: Float?
+    /// Lens refinements from body calibration (Phase D): focal-length multiplier and radial
+    /// distortion. Nil until refined.
+    public var focalScale: Float?
+    public var k1: Float?
+    public var k2: Float?
+    /// Median reprojection error after body calibration (pixels).
+    public var reprojectionPX: Float?
 
     public init(deviceID: String, worldToShared: simd_float4x4, markerSeenAt: Date?, markerJitterCM: Float, walkFitCM: Float?) {
         self.deviceID = deviceID
@@ -28,7 +35,7 @@ public struct DeviceCalibration: Codable, Sendable {
 }
 
 extension DeviceCalibration {
-    enum CodingKeys: String, CodingKey { case deviceID, worldToShared, markerSeenAt, markerJitterCM, walkFitCM }
+    enum CodingKeys: String, CodingKey { case deviceID, worldToShared, markerSeenAt, markerJitterCM, walkFitCM, focalScale, k1, k2, reprojectionPX }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -37,6 +44,10 @@ extension DeviceCalibration {
         markerSeenAt = try c.decodeIfPresent(Date.self, forKey: .markerSeenAt)
         markerJitterCM = try c.decode(Float.self, forKey: .markerJitterCM)
         walkFitCM = try c.decodeIfPresent(Float.self, forKey: .walkFitCM)
+        focalScale = try c.decodeIfPresent(Float.self, forKey: .focalScale)
+        k1 = try c.decodeIfPresent(Float.self, forKey: .k1)
+        k2 = try c.decodeIfPresent(Float.self, forKey: .k2)
+        reprojectionPX = try c.decodeIfPresent(Float.self, forKey: .reprojectionPX)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -46,6 +57,10 @@ extension DeviceCalibration {
         try c.encodeIfPresent(markerSeenAt, forKey: .markerSeenAt)
         try c.encode(markerJitterCM, forKey: .markerJitterCM)
         try c.encodeIfPresent(walkFitCM, forKey: .walkFitCM)
+        try c.encodeIfPresent(focalScale, forKey: .focalScale)
+        try c.encodeIfPresent(k1, forKey: .k1)
+        try c.encodeIfPresent(k2, forKey: .k2)
+        try c.encodeIfPresent(reprojectionPX, forKey: .reprojectionPX)
     }
 }
 

@@ -146,7 +146,8 @@ struct SidebarView: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(cam.name).fontWeight(.semibold)
                                 .foregroundStyle(cam.connected ? .primary : .secondary)
-                            Text(cam.connected ? "\(cam.placement) · \(cam.isPad ? "iPad" : "iPhone")" : "Disconnected — open Effigy Camera")
+                            Text(cam.connected ? "\(cam.placement) · \(cam.isMac ? "Mac camera" : cam.isPad ? "iPad" : "iPhone")"
+                                 : "Disconnected — open Effigy Camera")
                                 .font(.caption).foregroundStyle(cam.connected ? Color.secondary : Color.orange)
                         }
                         Spacer()
@@ -177,6 +178,20 @@ struct SidebarView: View {
                 Button("Add a Phone…", systemImage: "plus") { model.setPairingWindow(open: true) }
                     .buttonStyle(.borderless)
                     .help("Pair an iPhone or iPad running Effigy Camera (⇧⌘N)")
+                Menu {
+                    let available = model.availableMacCameras
+                    if available.isEmpty {
+                        Text("No other cameras attached to this Mac")
+                    }
+                    ForEach(available, id: \.id) { cam in
+                        Button(cam.name) { model.addMacCamera(cam.id) }
+                    }
+                } label: {
+                    Label("Add a Mac Camera", systemImage: "web.camera")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Use a webcam or Continuity Camera as another angle. It's tracked on the Mac and counts less than a phone.")
             }
             Section("Takes") {
                 ForEach(model.takes.prefix(8), id: \.name) { take in

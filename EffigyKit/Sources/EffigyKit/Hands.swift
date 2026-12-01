@@ -5,6 +5,12 @@ import simd
 public struct FingerCurls: Codable, Sendable, Equatable {
     public var left: [Float]
     public var right: [Float]
+    /// Per-segment bends (15, radians, digit × 3 + segment) and spreads (5, radians) from
+    /// multi-camera hand solving; nil when only curls are known. NaN = segment not seen.
+    public var leftBends: [Float]?
+    public var rightBends: [Float]?
+    public var leftSpreads: [Float]?
+    public var rightSpreads: [Float]?
 
     public init(left: [Float], right: [Float]) {
         self.left = left; self.right = right
@@ -14,6 +20,18 @@ public struct FingerCurls: Codable, Sendable, Equatable {
     public static let relaxedValue: Float = 0.25
     public static let relaxed = FingerCurls(left: Array(repeating: relaxedValue, count: 5),
                                             right: Array(repeating: relaxedValue, count: 5))
+
+    /// A measured bend for one segment, when known.
+    public func bend(_ side: FingerRef.Side, _ digit: Int, _ segment: Int) -> Float? {
+        guard let b = side == .left ? leftBends : rightBends, digit * 3 + segment < b.count else { return nil }
+        let v = b[digit * 3 + segment]
+        return v.isNaN ? nil : v
+    }
+
+    public func spread(_ side: FingerRef.Side, _ digit: Int) -> Float? {
+        guard let s = side == .left ? leftSpreads : rightSpreads, digit < s.count, !s[digit].isNaN else { return nil }
+        return s[digit]
+    }
 
     public func value(_ side: FingerRef.Side, _ digit: Int) -> Float {
         let v = side == .left ? left : right

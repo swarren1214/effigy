@@ -147,7 +147,14 @@ public enum SkeletonSolver {
             if let f = bones[i].finger {
                 // Fingers: bend each segment toward the palm by the finger's curl.
                 let curl = hands.value(f.side, f.digit)
-                let local = simd_quatf(angle: curl * FingerRef.maxBend[f.digit][f.segment], axis: f.bendAxis)
+                let bend = hands.bend(f.side, f.digit, f.segment) ?? curl * FingerRef.maxBend[f.digit][f.segment]
+                var local = simd_quatf(angle: bend, axis: f.bendAxis)
+                if f.segment == 0, let spread = hands.spread(f.side, f.digit) {
+                    // Spread turns the finger about the palm's normal (+Y rest for the left
+                    // hand, -Y for the right, matching how HandSolver measures it).
+                    let normal = Vec3(0, f.side == .left ? 1 : -1, 0)
+                    local = simd_quatf(angle: max(-0.5, min(0.5, spread)), axis: normal) * local
+                }
                 world[i] = (parentRot * local).normalized
                 continue
             }
@@ -159,6 +166,17 @@ public enum SkeletonSolver {
                 world[i] = parentRot
             }
             world[i] = world[i].normalized
+        }
+        // Joint limits (Phase E): no twists or bends a body can't make.
+        for i in 2..<bones.count where bones[i].finger == nil {
+            let p = bones[i].parent!
+            let local = (simd_inverse(world[p]) * world[i]).normalized
+            let limited = JointLimits.clamp(local, boneIndex: i)
+            if simd_dot(local.vector, limited.vector) < 0.99999 {
+                // Re-derive this bone and everything under it from the limited rotation.
+                let delta = world[p] * limited * simd_inverse(world[i])
+                for k in i..<bones.count where isDescendant(k, of: i) { world[k] = (delta * world[k]).normalized }
+            }
         }
         // Keep quaternions in one hemisphere frame to frame (avoids sign flips in curves).
         var local = bones.indices.map { i -> simd_quatf in
@@ -174,6 +192,15 @@ public enum SkeletonSolver {
         var frame = SolvedFrame(localRotations: local, rootTranslation: rootT, pelvisTranslation: pelvisLocal, worldPositions: [])
         frame.worldPositions = forwardKinematics(frame, rest: rest)
         return frame
+    }
+
+    static func isDescendant(_ k: Int, of i: Int) -> Bool {
+        var c: Int? = k
+        while let n = c {
+            if n == i { return true }
+            c = EffigySkeleton.bones[n].parent
+        }
+        return false
     }
 
     public static func worldRotations(of frame: SolvedFrame) -> [simd_quatf] {

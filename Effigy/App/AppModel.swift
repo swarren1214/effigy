@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import EffigyKit
 import Foundation
 import ImageIO
@@ -19,6 +20,8 @@ struct CameraState: Identifiable {
     var preview: CGImage?
     var lastFrame: SkeletonFrame?
     var clockUncertaintyMS: Double = .infinity
+    /// A camera attached to this Mac (webcam), tracked with Vision here.
+    var isMac = false
 }
 
 enum AppMode: String, CaseIterable, Identifiable {
@@ -59,6 +62,10 @@ final class AppModel {
     var librarySelection: Set<LibraryEntry.ID> = []
     var libraryProgress: (done: Int, total: Int)?
 
+    // Accuracy of the selected take (Phase A)
+    var accuracy: AccuracyReport?
+    var refiningCalibration = false
+
     // Take preview
     var previewLayers = PreviewLayers()
     var previewCameraID: String?
@@ -87,6 +94,8 @@ final class AppModel {
     @ObservationIgnored private var processTask: Task<Void, Never>?
     @ObservationIgnored private let audio = AudioCapture()
     @ObservationIgnored private let face = FaceDeviceController()
+    /// Cameras attached to this Mac, by camera ID.
+    @ObservationIgnored private var macSources: [String: MacCameraSource] = [:]
     /// Files each device still owes for a take ("take|device" → file names).
     @ObservationIgnored private var pendingFiles: [String: Set<String>] = [:]
 
@@ -116,6 +125,11 @@ final class AppModel {
             }
         }
         hub.start()
+
+        // Reopen the Mac cameras used last time.
+        for device in MacCameraSource.available() where settings.macCameraIDs.contains(MacCameraSource.idFor(device)) {
+            attachMacCamera(device, announce: false)
+        }
 
         audio.onLevel = { [weak self] l in Task { @MainActor in self?.audioLevel = l } }
         face.onReply = { [weak self] r in Task { @MainActor in self?.faceReply = r } }
@@ -243,7 +257,85 @@ final class AppModel {
         if !open { pairingCode = nil; pairingDeviceName = nil }
     }
 
+    // MARK: Mac cameras (Phase G)
+
+    /// Cameras attached to this Mac that aren't in use yet.
+    var availableMacCameras: [(id: String, name: String)] {
+        MacCameraSource.available().map { (MacCameraSource.idFor($0), $0.localizedName) }
+            .filter { item in !cameras.contains { $0.id == item.id && $0.connected } }
+    }
+
+    func addMacCamera(_ id: String) {
+        guard let device = MacCameraSource.available().first(where: { MacCameraSource.idFor($0) == id }) else {
+            notify(.error, "That camera isn't available", "Check it's plugged in, or that Continuity Camera is nearby and unlocked.")
+            return
+        }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { ok in
+                Task { @MainActor [weak self] in
+                    if ok { self?.attachMacCamera(device, announce: true) } else { self?.cameraAccessDenied() }
+                }
+            }
+        case .authorized:
+            attachMacCamera(device, announce: true)
+        default:
+            cameraAccessDenied()
+        }
+    }
+
+    func isPlaced(_ id: String) -> Bool {
+        let c = calibrations[id]
+        return c?.markerSeenAt != nil || c?.reprojectionPX != nil
+    }
+
+    private func cameraAccessDenied() {
+        notify(.error, "Camera access is off for Effigy", "Turn it on in System Settings → Privacy & Security → Camera.")
+    }
+
+    private func attachMacCamera(_ device: AVCaptureDevice, announce: Bool) {
+        guard let source = MacCameraSource(device: device) else {
+            notify(.error, "Couldn't open \(device.localizedName)", "Another app may be using it.")
+            return
+        }
+        let id = source.id
+        macSources[id]?.stop()
+        macSources[id] = source
+        let engine = self.engine
+        source.onFrame = { frame in engine.ingest(frame, device: id, macTime: frame.deviceTime) }
+        source.onPreview = { [weak self] img in Task { @MainActor in self?.update(id) { $0.preview = img } } }
+        source.onStatus = { [weak self] s in Task { @MainActor in self?.update(id) { $0.status = s; $0.clockUncertaintyMS = 0 } } }
+        if let i = cameras.firstIndex(where: { $0.id == id }) {
+            cameras[i].connected = true
+        } else {
+            cameras.append(CameraState(id: id, name: "", colorIndex: 0, placement: "", model: device.localizedName,
+                                       isPad: false, hasLiDAR: false, isMac: true))
+        }
+        assign(id)
+        // Until a take places it in the room, a Mac camera only shows its own view.
+        engine.setTrust(device: id, isPlaced(id) ? 0.5 : 0)
+        source.start()
+        if !settings.macCameraIDs.contains(id) {
+            settings.macCameraIDs.append(id)
+            settings.save()
+        }
+        if announce {
+            let name = cameras.first { $0.id == id }?.name ?? "Camera"
+            notify(.success, "\(name) added: \(device.localizedName)",
+                   "To place it in the room, record a take with your phones, run the final pass, then Refine Calibration From This Take.")
+        }
+    }
+
     func forget(_ id: String) {
+        if let source = macSources.removeValue(forKey: id) {
+            source.stop()
+            settings.macCameraIDs.removeAll { $0 == id }
+            settings.save()
+            cameras.removeAll { $0.id == id }
+            engine.remove(device: id)
+            notify(.info, "Mac camera removed")
+            return
+        }
         let name = cameras.first { $0.id == id }?.name ?? "The device"
         defer { notify(.info, "\(name) forgotten", "Pair it again from Add a Phone to use it.") }
         hub.forget(id)
@@ -409,6 +501,7 @@ final class AppModel {
         recordingTake = name
         recordingStartedAt = Date()
         hub.broadcast(.startTake(take: name))
+        for c in cams where c.isMac { macSources[c.id]?.startRecording(folder: folder, stem: fileStem(c)) }
         var notes: [String] = []
         if calibrations.isEmpty && cams.count > 1 { notes.append("Cameras aren't calibrated, so they can't be combined well.") }
         if settings.audioEnabled && !audio.running { notes.append("The dialogue mic isn't running.") }
@@ -430,7 +523,21 @@ final class AppModel {
         let devices = cams.map { c in
             TakeDevice(deviceID: c.id, cameraName: c.name, colorIndex: c.colorIndex,
                        clock: hub.link(c.id)?.clock.mapping ?? .identity,
-                       files: [fileStem(c) + ".live.joints"])
+                       files: [fileStem(c) + ".live.joints"] + (c.isMac ? [fileStem(c) + ".mov", fileStem(c) + ".camera.json"] : []))
+        }
+        // Mac cameras' video is already here; with no phones in the take nothing else will
+        // arrive, so start the final pass once their files are closed.
+        let macOnly = !cams.contains { !$0.isMac }
+        let finishing = cams.filter(\.isMac).compactMap { macSources[$0.id] }
+        let auto = settings.finalPassAutomatically
+        for (k, s) in finishing.enumerated() {
+            s.stopRecording { [weak self] in
+                guard macOnly, auto, k == finishing.count - 1 else { return }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(1))
+                    self?.runFinalPass(name)
+                }
+            }
         }
         let sessionName = session.name
         let startMac = recordingStartMac
@@ -481,14 +588,49 @@ final class AppModel {
     /// processes them. Safe off the main actor; used by Takes and the Library.
     nonisolated static func load(folder: URL, info: TakeInfo, calibrations: [String: DeviceCalibration],
                                  rest: RestSkeleton?) -> ProcessedTake? {
-        let tracks: [DeviceTrack] = info.devices.compactMap { d in
-            guard let url = bestJoints(in: folder, device: d), let frames = try? JointsFile.read(url) else { return nil }
+        var tracks: [DeviceTrack] = []
+        var views: [CameraTrack] = []
+        var names: [String: String] = [:]
+        for d in info.devices {
+            guard let url = bestJoints(in: folder, device: d), let frames = try? JointsFile.read(url) else { continue }
             let stem = d.cameraName.replacingOccurrences(of: " ", with: "")
-            return DeviceTrack(deviceID: d.deviceID, frames: frames, clock: d.clock,
-                               calibration: calibrations[d.deviceID] ?? .uncalibrated(d.deviceID),
-                               hands: HandsFile.read(folder.appendingPathComponent("\(stem).hands.json")))
+            let cal = calibrations[d.deviceID] ?? .uncalibrated(d.deviceID)
+            let trust: Float = isMacCamera(d.deviceID) ? 0.5 : 1
+            // A Mac camera that hasn't been placed in the room yet can't be combined with the others.
+            if isMacCamera(d.deviceID), cal.markerSeenAt == nil, cal.reprojectionPX == nil, info.devices.count > 1 { continue }
+            names[d.deviceID] = d.cameraName
+            tracks.append(DeviceTrack(deviceID: d.deviceID, frames: frames, clock: d.clock, calibration: cal,
+                                      hands: HandsFile.read(folder.appendingPathComponent("\(stem).hands.json")), trust: trust))
+            // Multi-camera solving needs the camera's lens and its 2D points from the final pass.
+            if let ci = CameraInfo.read(folder.appendingPathComponent("\(stem).camera.json")),
+               let kp = try? KeypointsFile.read(folder.appendingPathComponent("\(stem).keypoints")), !kp.isEmpty,
+               cal.markerSeenAt != nil || cal.reprojectionPX != nil || info.devices.count == 1 {
+                let path = isMacCamera(d.deviceID) ? CameraPath.fixed : CameraPath(frames: frames)
+                views.append(CameraTrack(deviceID: d.deviceID, lens: CameraLens(info: ci, calibration: cal), clock: d.clock,
+                                         path: path, calibration: cal, keypoints: kp, trust: trust))
+            }
         }
-        return TakeProcessor.process(tracks: tracks, settings: info.cleanup, rest: rest, handPoses: info.handPoses ?? [])
+        return TakeProcessor.process(tracks: tracks, settings: info.cleanup, rest: rest, handPoses: info.handPoses ?? [],
+                                     multiView: views, cameraNames: names)
+    }
+
+    /// Mac cameras (webcams) are tracked with Vision on the Mac rather than ARKit on a phone.
+    nonisolated static func isMacCamera(_ id: String) -> Bool { id.hasPrefix("mac-") }
+
+    /// Every camera's multi-view inputs for a take, for calibration refinement.
+    nonisolated static func cameraTracks(folder: URL, info: TakeInfo, calibrations: [String: DeviceCalibration],
+                                         includeUncalibrated: Bool) -> [CameraTrack] {
+        info.devices.compactMap { d in
+            let stem = d.cameraName.replacingOccurrences(of: " ", with: "")
+            let cal = calibrations[d.deviceID] ?? .uncalibrated(d.deviceID)
+            guard includeUncalibrated || cal.markerSeenAt != nil || cal.reprojectionPX != nil,
+                  let url = bestJoints(in: folder, device: d), let frames = try? JointsFile.read(url),
+                  let ci = CameraInfo.read(folder.appendingPathComponent("\(stem).camera.json")),
+                  let kp = try? KeypointsFile.read(folder.appendingPathComponent("\(stem).keypoints")), !kp.isEmpty else { return nil }
+            return CameraTrack(deviceID: d.deviceID, lens: CameraLens(info: ci, calibration: cal), clock: d.clock,
+                               path: isMacCamera(d.deviceID) ? .fixed : CameraPath(frames: frames),
+                               calibration: cal, keypoints: kp, trust: isMacCamera(d.deviceID) ? 0.5 : 1)
+        }
     }
 
     // MARK: Final pass (Phase 4)
@@ -520,7 +662,9 @@ final class AppModel {
                 do {
                     let r = try await VisionPass.run(video: video, joints: source,
                                                      output: folder.appendingPathComponent("\(stem).final.joints"),
-                                                     handsOutput: folder.appendingPathComponent("\(stem).hands.json")) { p in
+                                                     handsOutput: folder.appendingPathComponent("\(stem).hands.json"),
+                                                     cameraInfo: CameraInfo.read(folder.appendingPathComponent("\(stem).camera.json")),
+                                                     keypointsOutput: folder.appendingPathComponent("\(stem).keypoints")) { p in
                         Task { @MainActor in self?.finalPassProgress[take] = (Double(k) + p) / count }
                     }
                     checked += r.framesChecked; improved += r.framesImproved; filled += r.jointsFilled
@@ -564,7 +708,108 @@ final class AppModel {
         selectedTake = take
         processed = nil
         playhead = 0
+        accuracy = take.flatMap { AccuracyReport.read(SessionStore.takeFolder(session.name, $0).appendingPathComponent("accuracy.json")) }
         if let take { process(take) }
+    }
+
+    // MARK: Accuracy (Phase A) and calibration from a take (Phase D)
+
+    /// Compares the selected take with a reference capture (BVH) of the same performance.
+    func compareWithReference(_ url: URL) {
+        guard let take = selectedTake, let p = processed else { return }
+        let folder = SessionStore.takeFolder(session.name, take)
+        Task { [weak self] in
+            let result: Result<ReferenceComparison, Error> = await Task.detached(priority: .userInitiated) {
+                do {
+                    let motion = try ReferenceImport.read(url)
+                    guard let c = ReferenceImport.compare(motion, source: url.lastPathComponent, poses: p.poses, fps: p.fps) else {
+                        throw ReferenceImport.ImportError.tooFewJoints
+                    }
+                    return .success(c)
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            guard let self else { return }
+            switch result {
+            case .success(let c):
+                var acc = self.accuracy ?? p.accuracy ?? AccuracyReport(method: "fused", cameras: 0, reprojectionPX: nil, cameraPX: [:], jointPX: [:],
+                                                                        boneSteadinessCM: 0, footSlideCMPerSecond: 0, measuredShare: 0, markerTouchCM: nil)
+                acc.reference = c
+                try? acc.write(to: folder.appendingPathComponent("accuracy.json"))
+                self.accuracy = acc
+                self.notify(c.meanErrorCM <= AccuracyReport.Target.referenceCM ? .success : .warning,
+                            String(format: "%.1f cm from the reference", c.meanErrorCM),
+                            String(format: "Average joint error over %d frames, lined up with a %.2f s offset.", c.framesCompared, c.timeOffset))
+            case .failure(let e):
+                self.notify(.error, "Couldn't compare with \(url.lastPathComponent)", e.localizedDescription)
+            }
+        }
+    }
+
+    /// Uses the performer in a take to refine every camera's calibration: position, tilt, focal
+    /// length and lens distortion. Uncalibrated Mac webcams are placed from scratch.
+    func refineCalibration(fromTake take: String) {
+        guard !refiningCalibration else { return }
+        let folder = SessionStore.takeFolder(session.name, take)
+        guard let info = SessionStore.read(TakeInfo.self, folder.appendingPathComponent("take.json")),
+              let start = processedStart(info) else { return }
+        refiningCalibration = true
+        let cals = calibrations
+        let fixedID = info.devices.first { cals[$0.deviceID]?.markerSeenAt != nil }?.deviceID
+        Task { [weak self] in
+            let outcome: (updated: [String: DeviceCalibration], lines: [String], placed: [String])? = await Task.detached(priority: .userInitiated) {
+                let fps = 30.0
+                let duration = (info.macStopTime ?? info.macStartTime) - info.macStartTime
+                let count = max(1, Int(duration * fps))
+                let all = AppModel.cameraTracks(folder: folder, info: info, calibrations: cals, includeUncalibrated: true)
+                let calibrated = all.filter { $0.calibration.markerSeenAt != nil || $0.calibration.reprojectionPX != nil }
+                guard calibrated.count >= 2 else { return nil }
+                let refined = BundleAdjust.refine(calibrated, start: start, fps: fps, count: count, fixed: fixedID)
+                var updated: [String: DeviceCalibration] = [:]
+                var lines: [String] = []
+                let names = Dictionary(uniqueKeysWithValues: info.devices.map { ($0.deviceID, $0.cameraName) })
+                for (tr, r) in zip(refined.tracks, refined.results) {
+                    var cal = tr.calibration
+                    cal.reprojectionPX = r.afterPX.isNaN ? nil : r.afterPX
+                    updated[tr.deviceID] = cal
+                    lines.append(String(format: "%@ %.1f → %.1f px", names[tr.deviceID] ?? tr.deviceID, r.beforePX, r.afterPX))
+                }
+                // Place cameras that have never been calibrated (Mac webcams) against the others.
+                var placed: [String] = []
+                let frames = MultiView.triangulate(refined.tracks, start: start, fps: fps, count: count)
+                let pts = TakeSolver.solve(frames).points
+                for tr in all where tr.calibration.markerSeenAt == nil && tr.calibration.reprojectionPX == nil {
+                    guard let placement = BundleAdjust.place(tr, points: pts, start: start, fps: fps) else { continue }
+                    let err = placement.1
+                    var cal = placement.0.calibration
+                    cal.reprojectionPX = err
+                    cal.markerSeenAt = Date()
+                    updated[tr.deviceID] = cal
+                    placed.append(String(format: "%@ placed (%.1f px)", names[tr.deviceID] ?? tr.deviceID, err))
+                }
+                return (updated, lines, placed)
+            }.value
+            guard let self else { return }
+            self.refiningCalibration = false
+            guard let outcome else {
+                self.notify(.warning, "Couldn't refine calibration from \(take)",
+                            "It needs two or more calibrated cameras with the final pass done (their 2D points).", action: .runFinalPass(take))
+                return
+            }
+            var all = self.calibrations
+            for (k, v) in outcome.updated { all[k] = v }
+            self.setCalibrations(all)
+            for id in self.macSources.keys where self.isPlaced(id) { self.engine.setTrust(device: id, 0.5) }
+            self.notify(.success, "Calibration refined from \(take)", (outcome.lines + outcome.placed).joined(separator: "\n"))
+            if self.selectedTake == take { self.process(take) }
+        }
+    }
+
+    /// Mac-clock start of a take's processed frame 0 (the earliest recording), for refinement.
+    private func processedStart(_ info: TakeInfo) -> Double? {
+        if let p = processed, selectedTake == info.name { return p.startMacTime }
+        return info.macStartTime
     }
 
     // MARK: Hand poses
@@ -650,6 +895,11 @@ final class AppModel {
                     updated.status = .ready
                     updated.quality = result.quality
                     updated.duration = result.duration
+                    if var acc = result.accuracy {
+                        acc.reference = AccuracyReport.read(folder.appendingPathComponent("accuracy.json"))?.reference
+                        try? acc.write(to: folder.appendingPathComponent("accuracy.json"))
+                        if self.selectedTake == take { self.accuracy = acc }
+                    }
                 } else {
                     updated.status = .failed
                     updated.note = info.devices.isEmpty

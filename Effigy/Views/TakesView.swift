@@ -296,6 +296,7 @@ struct TakeInspector: View {
                         Text(model.processing ? "Measuring…" : "—").foregroundStyle(.secondary)
                     }
                 }
+                accuracySection(info)
                 Section("Export") {
                     LabeledContent("Asset name", value: model.assetName(for: info.name))
                     if let sent = info.exportedAs {
@@ -324,6 +325,55 @@ struct TakeInspector: View {
         } else {
             ContentUnavailableView("No take selected", systemImage: "slider.horizontal.3")
         }
+    }
+
+    @ViewBuilder private func accuracySection(_ info: TakeInfo) -> some View {
+        Section {
+            if let acc = model.accuracy {
+                LabeledContent("Method", value: acc.method == "multi-view" ? "Measured in \(acc.cameras) cameras" : "Phones' own 3D")
+                if let px = acc.reprojectionPX {
+                    qualityRow("Lines up with the video", String(format: "%.1f px", px), warn: px > AccuracyReport.Target.reprojectionPX)
+                    ForEach(acc.cameraPX.keys.sorted(), id: \.self) { name in
+                        let v = acc.cameraPX[name] ?? 0
+                        qualityRow("   \(name)", String(format: "%.1f px", v), warn: v > AccuracyReport.Target.reprojectionPX * 1.5)
+                    }
+                    LabeledContent("Measured frames", value: "\(Int(acc.measuredShare * 100))%")
+                }
+                qualityRow("Bone steadiness", String(format: "%.2f cm", acc.boneSteadinessCM),
+                           warn: acc.boneSteadinessCM > AccuracyReport.Target.boneSteadinessCM)
+                qualityRow("Foot slide", String(format: "%.1f cm/s", acc.footSlideCMPerSecond),
+                           warn: acc.footSlideCMPerSecond > AccuracyReport.Target.footSlideCMPerSecond)
+                if let touch = acc.markerTouchCM {
+                    qualityRow("Marker-touch test", String(format: "%.1f cm", touch), warn: touch > AccuracyReport.Target.markerTouchCM)
+                }
+                if let ref = acc.reference {
+                    qualityRow("vs \(ref.source)", String(format: "%.1f cm", ref.meanErrorCM), warn: ref.meanErrorCM > AccuracyReport.Target.referenceCM)
+                }
+                if acc.method != "multi-view" {
+                    StatusLine(kind: .info, text: "Run the final pass with two or more calibrated cameras to measure the body in every camera's video.")
+                }
+            } else {
+                Text(model.processing ? "Measuring…" : "Not measured yet.").foregroundStyle(.secondary)
+            }
+            Button("Compare With Reference…", systemImage: "ruler") { chooseReference() }
+                .disabled(model.processed == nil)
+            Button(model.refiningCalibration ? "Refining Calibration…" : "Refine Calibration From This Take", systemImage: "scope") {
+                model.refineCalibration(fromTake: info.name)
+            }
+            .disabled(model.refiningCalibration || info.finalPassDone != true)
+        } header: {
+            Text("Accuracy")
+        } footer: {
+            Text("Targets: under 4 px, bones steady within 0.5 cm, feet slide under 1 cm/s. For the marker-touch test, touch the floor marker's centre during the take. Refining uses you as the calibration target and places any Mac camera that isn't calibrated yet.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func chooseReference() {
+        let panel = NSOpenPanel()
+        panel.message = "Choose a BVH of the same performance from another system"
+        panel.allowedContentTypes = [UTType(filenameExtension: "bvh") ?? .data]
+        if panel.runModal() == .OK, let url = panel.url { model.compareWithReference(url) }
     }
 
     private func qualityRow(_ title: String, _ value: String, warn: Bool) -> some View {

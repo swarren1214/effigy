@@ -370,3 +370,137 @@ enum SymmetricKeyFactory { static func make() -> SymmetricKey { SymmetricKey(siz
         #expect(abs(m.deviceTime(forMac: m.macTime(forDevice: device)) - device) < 1e-9)
     }
 }
+
+@Suite struct AccuracyPlanTests {
+    @Test func lensRoundTripsWithDistortion() {
+        let lens = CameraLens(fx: 1400, fy: 1400, cx: 950, cy: 720, k1: -0.08, k2: 0.01, width: 1920, height: 1440)
+        let p = Vec3(0.4, -0.3, -2)
+        let u = lens.project(p)!
+        let n = lens.normalized(ofPixel: u)
+        #expect(simd_distance(n, CameraLens.normalized(p)!) < 1e-4)
+    }
+
+    @Test func visionPointsMapBackToSensorPixels() {
+        // Portrait: the sensor image was turned 90° clockwise for Vision.
+        let w = 1920, h = 1440
+        let sensor = SIMD2<Float>(500, 300)
+        let nx = (Float(h) - sensor.y) / Float(h), ny = 1 - sensor.x / Float(w)
+        let back = SensorMapping.sensorPixel(SIMD2(nx, ny), orientation: "portrait", width: w, height: h)
+        #expect(simd_distance(back, sensor) < 1e-3)
+        let up = SensorMapping.sensorPixel(SIMD2(sensor.x / Float(w), 1 - sensor.y / Float(h)), orientation: "landscapeRight", width: w, height: h)
+        #expect(simd_distance(up, sensor) < 1e-3)
+    }
+
+    @Test func triangulationRecoversPointsAndDropsAWrongCamera() {
+        let scene = Synthetic.scene(cameras: 4, seconds: 0.5, noisePX: 1, wrongCamera: 2)
+        let frames = MultiView.triangulate(scene.tracks, start: 0, fps: scene.fps, count: scene.truth.count)
+        var errs: [Float] = []
+        for (t, f) in frames.enumerated() {
+            for (i, p) in f.points.prefix(BodyPoint.count).enumerated() {
+                guard let p else { continue }
+                errs.append(simd_distance(p, scene.truth[t][i]))
+            }
+        }
+        #expect(errs.count > scene.truth.count * 15)
+        #expect((errs.median() ?? 1) < 0.01)
+    }
+
+    @Test func takeSolverKeepsBonesSteadyAndPointsClose() {
+        let scene = Synthetic.scene(cameras: 3, seconds: 1, noisePX: 2)
+        let frames = MultiView.triangulate(scene.tracks, start: 0, fps: scene.fps, count: scene.truth.count)
+        let solved = TakeSolver.solve(frames)
+        var errs: [Float] = []
+        for (t, pts) in solved.points.enumerated() {
+            for i in 0..<BodyPoint.count { if let p = pts[i] { errs.append(simd_distance(p, scene.truth[t][i])) } }
+        }
+        #expect((errs.median() ?? 1) < 0.01)
+        #expect(solved.medianErrorPX < 4)
+    }
+
+    @Test func bundleAdjustCorrectsAMovedCamera() {
+        var scene = Synthetic.scene(cameras: 4, seconds: 2, noisePX: 0.5)
+        let nudge = simd_float4x4(rotation: simd_quatf(angle: 0.02, axis: simd_normalize(Vec3(0.3, 1, 0.2))), translation: Vec3(0.03, -0.02, 0.04))
+        scene.tracks[1].calibration.worldToShared = nudge
+        let out = BundleAdjust.refine(scene.tracks, start: 0, fps: scene.fps, count: scene.truth.count, fixed: "cam0", rounds: 3)
+        let r = out.results.first { $0.deviceID == "cam1" }!
+        #expect(r.afterPX < r.beforePX)
+        #expect(r.afterPX < 2)
+    }
+
+    @Test func webcamIsPlacedFromTheOtherCameras() {
+        let scene = Synthetic.scene(cameras: 4, seconds: 2, noisePX: 0.5)
+        let phones = Array(scene.tracks.prefix(3))
+        let frames = MultiView.triangulate(phones, start: 0, fps: scene.fps, count: scene.truth.count)
+        let pts = TakeSolver.solve(frames).points
+        // The fourth camera arrives with no idea where it is: its path is its own camera space.
+        var webcam = scene.tracks[3]
+        let truePose = webcam.path.transforms[0]
+        webcam.path = .fixed
+        webcam.calibration = .uncalibrated(webcam.deviceID)
+        let placed = BundleAdjust.place(webcam, points: pts, start: 0, fps: scene.fps)
+        #expect(placed != nil)
+        #expect((placed?.1 ?? 99) < 3)
+        if let p = placed {
+            #expect(simd_distance(p.0.calibration.worldToShared.translation, truePose.translation) < 0.1)
+        }
+    }
+
+    @Test func jointLimitsClampTwist() {
+        let i = EffigySkeleton.index(of: "calf_l")!
+        let axis = EffigySkeleton.bones[i].restDirection
+        let twisted = simd_quatf(angle: 1.5, axis: axis)
+        let limited = JointLimits.clamp(twisted, boneIndex: i)
+        let (_, twist) = JointLimits.swingTwist(limited, axis: axis)
+        #expect(abs(2 * acos(min(1, abs(twist.real)))) <= 25 * .pi / 180 + 1e-3)
+    }
+
+    @Test func straightHandHasNoBend() {
+        var pts = [Vec3?](repeating: nil, count: HandPoint.count)
+        pts[HandPoint.wrist.rawValue] = .zero
+        for (d, chain) in HandPoint.fingers.enumerated() {
+            let z = Float(d - 2) * 0.02
+            for (s, p) in chain.enumerated() { pts[p.rawValue] = Vec3(0.09 + Float(s) * 0.03, 0, z) }
+        }
+        let r = HandSolver.solve(pts)!
+        for d in 1..<5 { #expect(r.bends[d * 3 + 1] < 0.05) }
+    }
+
+    @Test func keypointsFileRoundTrips() throws {
+        var f = KeypointFrame(deviceTime: 12.5)
+        f.body[3] = SIMD3(10, 20, 0.8)
+        f.rightHand[4] = SIMD3(5, 6, 0.5)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("t-\(UUID()).keypoints")
+        try KeypointsFile.write([f], to: url)
+        #expect(try KeypointsFile.read(url) == [f])
+    }
+
+    @Test func referenceComparesWithItself() throws {
+        let bvh = """
+        HIERARCHY
+        ROOT Hips
+        {
+          OFFSET 0 100 0
+          CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation
+          JOINT LeftUpLeg { OFFSET 10 0 0 CHANNELS 3 Zrotation Xrotation Yrotation
+            JOINT LeftLeg { OFFSET 0 -45 0 CHANNELS 3 Zrotation Xrotation Yrotation
+              JOINT LeftFoot { OFFSET 0 -45 0 CHANNELS 3 Zrotation Xrotation Yrotation End Site { OFFSET 0 0 10 } } } }
+          JOINT RightUpLeg { OFFSET -10 0 0 CHANNELS 3 Zrotation Xrotation Yrotation
+            JOINT RightLeg { OFFSET 0 -45 0 CHANNELS 3 Zrotation Xrotation Yrotation
+              JOINT RightFoot { OFFSET 0 -45 0 CHANNELS 3 Zrotation Xrotation Yrotation End Site { OFFSET 0 0 10 } } } }
+          JOINT Head { OFFSET 0 60 0 CHANNELS 3 Zrotation Xrotation Yrotation End Site { OFFSET 0 10 0 } }
+        }
+        MOTION
+        Frames: 3
+        Frame Time: 0.5
+        0 100 0 0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0  0 0 0
+        0 100 0 0 0 0  0 20 0  0 0 0  0 0 0  0 -20 0  0 0 0  0 0 0  0 0 0
+        0 100 0 0 0 0  0 40 0  0 0 0  0 0 0  0 -40 0  0 0 0  0 0 0  0 0 0
+        """
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("r-\(UUID()).bvh")
+        try bvh.write(to: url, atomically: true, encoding: .utf8)
+        let m = try ReferenceImport.read(url)
+        #expect(m.frames.count == 3)
+        #expect(abs((m.frames[0][.hips]?.y ?? 0) - 1.0) < 1e-4)          // centimetres became metres
+        #expect(abs((m.frames[0][.leftFoot]?.y ?? 0) - 0.1) < 1e-4)
+    }
+}

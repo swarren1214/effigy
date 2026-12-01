@@ -30,7 +30,10 @@ enum VisionPass {
     ///   - output: where to write the improved .joints.
     ///   - stride: run Vision on every n-th video frame (2 = half rate).
     ///   - progress: 0…1, called from a background thread.
-    static func run(video: URL, joints: URL, output: URL, handsOutput: URL? = nil, stride: Int = 2,
+    ///   - cameraInfo / keypointsOutput: with both, every frame also gets Vision's 2D body and
+    ///     hand points, written as <Cam>.keypoints for multi-camera solving (Phase B).
+    static func run(video: URL, joints: URL, output: URL, handsOutput: URL? = nil,
+                    cameraInfo: CameraInfo? = nil, keypointsOutput: URL? = nil, stride: Int = 2,
                     progress: @escaping @Sendable (Double) -> Void) async throws -> Result {
         var frames = try JointsFile.read(joints)
         guard !frames.isEmpty else { return Result(framesChecked: 0, framesImproved: 0, jointsFilled: 0) }
@@ -55,13 +58,20 @@ enum VisionPass {
         var hands: [HandSample] = []
         var cursor = 0
         var firstPTS: Double?
+        var keypoints: [KeypointFrame] = []
+        if let cameraInfo { orientation = cgOrientation(cameraInfo.orientation); handOrientation = orientation }
         while let sample = out.copyNextSampleBuffer() {
             defer { index += 1 }
-            if index % max(1, stride) != 0 { continue }
             guard let pixels = CMSampleBufferGetImageBuffer(sample) else { continue }
             let t = CMSampleBufferGetPresentationTimeStamp(sample).seconds
             if firstPTS == nil { firstPTS = t }
             if duration > 0, let f = firstPTS { progress(min(1, (t - f) / duration)) }
+
+            // 2D points on every frame (cheap) for triangulation.
+            if keypointsOutput != nil, let info = cameraInfo {
+                keypoints.append(detect2D(pixels, info: info, time: t))
+            }
+            if index % max(1, stride) != 0 { continue }
 
             // Matching skeleton frame (timestamps are the same ARKit clock).
             while cursor + 1 < times.count && abs(times[cursor + 1] - t) <= abs(times[cursor] - t) { cursor += 1 }
@@ -98,6 +108,7 @@ enum VisionPass {
         for f in frames { writer.append(f) }
         writer.close()
         if let handsOutput { try HandsFile(samples: hands).write(to: handsOutput) }
+        if let keypointsOutput, !keypoints.isEmpty { try KeypointsFile.write(keypoints, to: keypointsOutput) }
         progress(1)
         return Result(framesChecked: checked, framesImproved: improved, jointsFilled: filled,
                       handFrames: Set(hands.map(\.deviceTime)).count)
@@ -166,5 +177,66 @@ enum VisionPass {
             if !samples.isEmpty { return (samples, o) }
         }
         return nil
+    }
+
+    // MARK: 2D points (Phase B)
+
+    static func cgOrientation(_ name: String) -> CGImagePropertyOrientation {
+        switch name {
+        case "portrait": return .right
+        case "portraitUpsideDown": return .left
+        case "landscapeLeft": return .down
+        default: return .up
+        }
+    }
+
+    static let bodyNames: [VNHumanBodyPoseObservation.JointName] = [
+        .nose, .leftEye, .rightEye, .leftEar, .rightEar, .neck,
+        .leftShoulder, .rightShoulder, .leftElbow, .rightElbow, .leftWrist, .rightWrist,
+        .root, .leftHip, .rightHip, .leftKnee, .rightKnee, .leftAnkle, .rightAnkle
+    ]
+
+    static let handNames: [VNHumanHandPoseObservation.JointName] = [
+        .wrist, .thumbCMC, .thumbMP, .thumbIP, .thumbTip,
+        .indexMCP, .indexPIP, .indexDIP, .indexTip, .middleMCP, .middlePIP, .middleDIP, .middleTip,
+        .ringMCP, .ringPIP, .ringDIP, .ringTip, .littleMCP, .littlePIP, .littleDIP, .littleTip
+    ]
+
+    /// Vision's 2D body and hand points for one frame, in the video's own pixels (sensor
+    /// orientation, scaled to the camera info's size so they match the lens).
+    static func detect2D(_ pixels: CVPixelBuffer, info: CameraInfo, time: Double) -> KeypointFrame {
+        var kf = KeypointFrame(deviceTime: time)
+        let body = VNDetectHumanBodyPoseRequest()
+        let hands = VNDetectHumanHandPoseRequest()
+        hands.maximumHandCount = 2
+        let handler = VNImageRequestHandler(cvPixelBuffer: pixels, orientation: cgOrientation(info.orientation), options: [:])
+        guard (try? handler.perform([body, hands])) != nil else { return kf }
+        let bw = CVPixelBufferGetWidth(pixels), bh = CVPixelBufferGetHeight(pixels)
+        let sx = Float(info.width) / Float(max(1, bw)), sy = Float(info.height) / Float(max(1, bh))
+        func place(_ x: CGFloat, _ y: CGFloat, _ c: Float) -> SIMD3<Float> {
+            let s = SensorMapping.sensorPixel(SIMD2(Float(x), Float(y)), orientation: info.orientation, width: bw, height: bh)
+            return SIMD3(s.x * sx, s.y * sy, c)
+        }
+        // The most confident person.
+        if let ob = body.results?.max(by: { $0.confidence < $1.confidence }) {
+            for (i, name) in bodyNames.enumerated() {
+                guard let p = try? ob.recognizedPoint(name), p.confidence > 0.1 else { continue }
+                kf.body[i] = place(p.location.x, p.location.y, Float(p.confidence))
+            }
+        }
+        for ob in hands.results ?? [] {
+            let left: Bool
+            switch ob.chirality {
+            case .left: left = true
+            case .right: left = false
+            default: continue
+            }
+            for (i, name) in handNames.enumerated() {
+                guard let p = try? ob.recognizedPoint(name), p.confidence > 0.1 else { continue }
+                let v = place(p.location.x, p.location.y, Float(p.confidence))
+                if left { kf.leftHand[i] = v } else { kf.rightHand[i] = v }
+            }
+        }
+        return kf
     }
 }

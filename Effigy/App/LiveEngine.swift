@@ -59,6 +59,11 @@ final class LiveEngine: @unchecked Sendable {
         queue.async { self.fusion.rest = r }
     }
 
+    /// How much fusion trusts a device (Mac webcams lower than phones).
+    func setTrust(device: String, _ trust: Float) {
+        queue.async { self.fusion.trust[device] = trust }
+    }
+
     func remove(device: String) {
         queue.async { self.fusion.remove(device: device) }
     }

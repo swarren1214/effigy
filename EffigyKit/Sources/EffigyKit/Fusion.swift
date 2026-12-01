@@ -6,11 +6,14 @@ public struct CameraObservation: Sendable {
     public var deviceID: String
     public var pose: Pose
     public var cameraPosition: Vec3
+    /// How much to trust this camera (1 = a phone; Mac webcams start lower).
+    public var trust: Float
 
-    public init(deviceID: String, pose: Pose, cameraPosition: Vec3) {
+    public init(deviceID: String, pose: Pose, cameraPosition: Vec3, trust: Float = 1) {
         self.deviceID = deviceID
         self.pose = pose
         self.cameraPosition = cameraPosition
+        self.trust = trust
     }
 }
 
@@ -66,6 +69,7 @@ public enum Fusion {
                 }
                 let dist = simd_distance(o.cameraPosition, p)
                 w /= max(1, dist / 3)
+                w *= o.trust
                 if w < 0.35 { weakJoints[o.deviceID, default: []].append(j) }
                 return w
             }
