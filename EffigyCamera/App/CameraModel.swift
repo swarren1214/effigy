@@ -37,6 +37,34 @@ final class CameraModel {
     private var lastAttempt = Date.distantPast
     private var reconnectTask: Task<Void, Never>?
     private static let lastMacKey = "lastMac"
+    private static let cameraKey = "cameraOption"
+    private static let fillKey = "previewFill"
+
+    /// Lens / resolution / frame-rate modes body tracking supports on this device.
+    let cameraOptions = BodyCapture.cameraOptions
+    var cameraOptionID: String? = UserDefaults.standard.string(forKey: "cameraOption")
+    /// Fill the screen (crops the edges) or fit the whole camera image (letterboxed).
+    var previewFill: Bool = UserDefaults.standard.object(forKey: "previewFill") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(previewFill, forKey: Self.fillKey) }
+    }
+
+    var currentCameraOption: BodyCapture.CameraOption? {
+        cameraOptions.first { $0.id == cameraOptionID } ?? BodyCapture.defaultOption
+    }
+
+    /// Switches lens or mode. ARKit restarts tracking, so this device's calibration on the Mac
+    /// no longer applies until it's recalibrated.
+    func selectCamera(_ option: BodyCapture.CameraOption) {
+        guard recordingTake == nil else {
+            show(.warning, "Can't switch cameras while recording.")
+            return
+        }
+        guard option.id != currentCameraOption?.id else { return }
+        cameraOptionID = option.id
+        UserDefaults.standard.set(option.id, forKey: Self.cameraKey)
+        capture.run(optionID: option.id)
+        show(.info, "Switched to \(option.title). Recalibrate on the Mac before recording.")
+    }
     var cameraName = "Camera"
     var colorIndex = 0
     var recordingTake: String?
@@ -67,7 +95,7 @@ final class CameraModel {
             Task { @MainActor in self?.show(.error, reason) }
         }
         if DeviceInfo.bodyTrackingSupported {
-            capture.run()
+            capture.run(optionID: cameraOptionID)
         } else {
             message = "This device can't track a body. Effigy Camera needs an iPhone or iPad with an A12 chip or newer."
         }
@@ -346,7 +374,7 @@ final class CameraModel {
         // pauses ARKit. Tell the Mac so it marks this camera paused instead of guessing.
         paused = !active
         if active { checkCameraAccess() }
-        if active, DeviceInfo.bodyTrackingSupported, !cameraDenied { capture.run() }
+        if active, DeviceInfo.bodyTrackingSupported, !cameraDenied { capture.run(optionID: cameraOptionID) }
         tick()
     }
 }

@@ -19,12 +19,8 @@ struct StreamingView: View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height
             ZStack {
-                CameraPreview(session: model.capture.session)
-                    .ignoresSafeArea()
-                SkeletonOverlay(frame: model.lastFrame, color: CameraColors.color(model.colorIndex),
-                                orientation: model.interfaceOrientation)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
+                Color.black.ignoresSafeArea()
+                cameraStage(in: geo.size)
                 FramingGuide(tracked: model.status.bodyTracked)
                     .padding(.horizontal, landscape ? geo.size.width * 0.3 : 60)
                     .padding(.vertical, 90)
@@ -38,8 +34,12 @@ struct StreamingView: View {
                         .accessibilityHidden(true)
                 }
 
-                VStack {
+                VStack(alignment: .trailing, spacing: Metrics.small) {
                     topBar
+                    HStack(spacing: Metrics.small) {
+                        cameraMenu
+                        fillButton
+                    }
                     Spacer()
                 }
                 .padding(Metrics.content)
@@ -67,6 +67,71 @@ struct StreamingView: View {
             .onAppear { updateOrientation(geo.size) }
             .onChange(of: geo.size) { _, s in updateOrientation(s) }
         }
+    }
+
+    /// The camera image and its skeleton, either filling the screen (edges cropped) or fitted
+    /// whole inside it (letterboxed). Both layers share one frame so the skeleton stays on the body.
+    @ViewBuilder private func cameraStage(in size: CGSize) -> some View {
+        let sensorAspect = model.currentCameraOption?.aspect ?? 4.0 / 3.0
+        let aspect = model.interfaceOrientation.isPortrait ? 1 / sensorAspect : sensorAspect
+        let stack = ZStack {
+            CameraPreview(session: model.capture.session)
+            SkeletonOverlay(frame: model.lastFrame, color: CameraColors.color(model.colorIndex), imageAspect: aspect)
+                .allowsHitTesting(false)
+        }
+        if model.previewFill {
+            stack.ignoresSafeArea()
+        } else {
+            let fitted = size.width / size.height > aspect
+                ? CGSize(width: size.height * aspect, height: size.height)
+                : CGSize(width: size.width, height: size.width / aspect)
+            stack.frame(width: fitted.width, height: fitted.height)
+                .frame(width: size.width, height: size.height)
+        }
+    }
+
+    private var cameraMenu: some View {
+        Menu {
+            let lenses = Dictionary(grouping: model.cameraOptions, by: \.lens)
+            ForEach(lenses.keys.sorted(), id: \.self) { lens in
+                Section(lens) {
+                    ForEach(lenses[lens] ?? []) { option in
+                        Button {
+                            model.selectCamera(option)
+                        } label: {
+                            if option.id == model.currentCameraOption?.id {
+                                Label("\(option.width)×\(option.height) · \(option.fps) fps", systemImage: "checkmark")
+                            } else {
+                                Text("\(option.width)×\(option.height) · \(option.fps) fps")
+                            }
+                        }
+                    }
+                }
+            }
+            Section {
+                Text("Body tracking only works with the rear camera. Other lenses appear here when this device can track with them.")
+            }
+        } label: {
+            Label(model.currentCameraOption?.lens ?? "Camera", systemImage: "camera")
+                .font(.subheadline.weight(.semibold))
+        }
+        .disabled(model.recordingTake != nil)
+        .chip()
+        .accessibilityLabel("Camera: \(model.currentCameraOption?.title ?? "default")")
+        .accessibilityHint(model.recordingTake != nil ? "Unavailable while recording" : "Choose the lens and video mode")
+    }
+
+    private var fillButton: some View {
+        Button {
+            withAnimation(.snappy) { model.previewFill.toggle() }
+        } label: {
+            Image(systemName: model.previewFill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                .font(.subheadline.weight(.semibold))
+                .frame(width: 20, height: 20)
+        }
+        .buttonStyle(.plain)
+        .chip()
+        .accessibilityLabel(model.previewFill ? "Fit the whole camera image" : "Fill the screen")
     }
 
     private func updateOrientation(_ size: CGSize) {
@@ -208,17 +273,18 @@ struct FramingGuide: View {
 }
 
 /// Draws the tracked skeleton over the camera image. Points arrive normalised to the oriented
-/// camera image; the preview fills the screen (aspect fill), so map through the same crop.
+/// camera image; ARKit's preview aspect-fills its view, so map through the same crop (when the
+/// view already has the image's shape, as in Fit, the crop is nothing).
 struct SkeletonOverlay: View {
     var frame: SkeletonFrame?
     var color: Color
-    var orientation: UIInterfaceOrientation
+    /// Width ÷ height of the camera image as shown (portrait or landscape).
+    var imageAspect: CGFloat
 
     var body: some View {
         Canvas { ctx, size in
             guard let f = frame, f.bodyDetected else { return }
-            // The camera image is 4:3; in portrait it's 3:4.
-            let imgAspect: CGFloat = orientation.isPortrait ? 3.0 / 4.0 : 4.0 / 3.0
+            let imgAspect = imageAspect
             let viewAspect = size.width / size.height
             var drawW = size.width, drawH = size.height
             if viewAspect > imgAspect { drawH = size.width / imgAspect } else { drawW = size.height * imgAspect }

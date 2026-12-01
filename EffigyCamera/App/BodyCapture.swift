@@ -1,4 +1,5 @@
 import ARKit
+import AVFoundation
 import simd
 import CoreImage
 import EffigyKit
@@ -48,7 +49,51 @@ final class BodyCapture: NSObject, ARSessionDelegate, @unchecked Sendable {
         jointIndices = TrackedJoint.allCases.map { def.index(for: ARSkeleton.JointName(rawValue: $0.rawValue)) }
     }
 
-    func run() {
+    /// One camera mode ARKit can track a body with: a lens plus resolution and frame rate.
+    struct CameraOption: Identifiable, Hashable, Sendable {
+        var id: String
+        var lens: String
+        var front: Bool
+        var width: Int
+        var height: Int
+        var fps: Int
+        var title: String { "\(lens) · \(width)×\(height) · \(fps) fps" }
+        /// Width ÷ height of the camera image (landscape, as the sensor delivers it).
+        var aspect: CGFloat { CGFloat(width) / CGFloat(max(1, height)) }
+    }
+
+    static func lensName(_ type: AVCaptureDevice.DeviceType, front: Bool) -> String {
+        if front { return "Front" }
+        switch type {
+        case .builtInUltraWideCamera: return "Ultra Wide (0.5×)"
+        case .builtInTelephotoCamera: return "Telephoto"
+        case .builtInWideAngleCamera: return "Main (1×)"
+        default: return "Camera"
+        }
+    }
+
+    private static func id(of f: ARConfiguration.VideoFormat) -> String {
+        "\(f.captureDeviceType.rawValue)|\(f.captureDevicePosition.rawValue)|\(Int(f.imageResolution.width))x\(Int(f.imageResolution.height))@\(f.framesPerSecond)"
+    }
+
+    /// Every lens / resolution / frame rate this device can track a body with. ARKit's body
+    /// tracking only uses the rear camera, so on most phones this is the main lens in a few modes.
+    static var cameraOptions: [CameraOption] {
+        ARBodyTrackingConfiguration.supportedVideoFormats.map { f in
+            let front = f.captureDevicePosition == .front
+            return CameraOption(id: id(of: f), lens: lensName(f.captureDeviceType, front: front), front: front,
+                                width: Int(f.imageResolution.width), height: Int(f.imageResolution.height),
+                                fps: f.framesPerSecond)
+        }
+        .sorted { ($0.lens, $0.fps, $0.width) > ($1.lens, $1.fps, $1.width) }
+    }
+
+    /// The best default: highest frame rate, then the smaller image (less heat, faster tracking).
+    static var defaultOption: CameraOption? {
+        cameraOptions.sorted { ($0.fps, -$0.width) > ($1.fps, -$1.width) }.first
+    }
+
+    func run(optionID: String? = nil) {
         let config = ARBodyTrackingConfiguration()
         config.automaticSkeletonScaleEstimationEnabled = true
         config.providesAudioData = true
@@ -58,10 +103,13 @@ final class BodyCapture: NSObject, ARSessionDelegate, @unchecked Sendable {
             config.detectionImages = [ref]
             config.maximumNumberOfTrackedImages = 1
         }
-        // Highest frame rate the camera offers at a reasonable resolution.
-        if let format = ARBodyTrackingConfiguration.supportedVideoFormats
+        let formats = ARBodyTrackingConfiguration.supportedVideoFormats
+        if let id = optionID, let chosen = formats.first(where: { Self.id(of: $0) == id }) {
+            config.videoFormat = chosen
+        } else if let format = formats
             .sorted(by: { ($0.framesPerSecond, -$0.imageResolution.width) > ($1.framesPerSecond, -$1.imageResolution.width) })
             .first {
+            // Highest frame rate the camera offers at a reasonable resolution.
             config.videoFormat = format
         }
         session.run(config, options: [.resetTracking, .removeExistingAnchors])
