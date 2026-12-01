@@ -29,6 +29,17 @@ struct AppSettings: Codable, Equatable {
     // Final pass (Phase 4)
     var finalPassAutomatically = true
 
+    // Unreal hand-off (Phase 6)
+    /// Install the HearthInbox plugin so Unreal imports takes by itself while it's open.
+    var autoImport = true
+    var retargetToMetaHuman = true
+    /// "" = the first MetaHuman in the project; else a folder, Blueprint or body mesh path.
+    var metaHumanTarget = ""
+    /// Send a take to Unreal as soon as it's rated this many stars or more (0 = off).
+    var autoSendRating = 0
+
+    var retargetSpec: String { retargetToMetaHuman ? metaHumanTarget.trimmingCharacters(in: .whitespaces) : "none" }
+
     init() {}
 
     /// Tolerant decoding: settings saved by an older version keep their values and pick up
@@ -54,6 +65,10 @@ struct AppSettings: Codable, Equatable {
         audioEnabled = v(.audioEnabled, d.audioEnabled)
         audioDeviceUID = v(.audioDeviceUID, d.audioDeviceUID)
         finalPassAutomatically = v(.finalPassAutomatically, d.finalPassAutomatically)
+        autoImport = v(.autoImport, d.autoImport)
+        retargetToMetaHuman = v(.retargetToMetaHuman, d.retargetToMetaHuman)
+        metaHumanTarget = v(.metaHumanTarget, d.metaHumanTarget)
+        autoSendRating = v(.autoSendRating, d.autoSendRating)
     }
 
     static var folder: URL {

@@ -180,6 +180,25 @@ final class AppModel {
         applySettings(restartAudio: restartAudio)
     }
 
+    /// Installs the HearthInbox plugin so Unreal imports (and retargets) takes on its own.
+    func installAutoImport() {
+        do {
+            let isNew = try UnrealInbox.installAutoImport(projectPath: settings.unrealProjectPath)
+            pluginMessage = isNew ? "Installed. Restart Unreal once to load it; after that, takes you send are imported while the editor is open."
+                : "Up to date. Takes you send are imported while the editor is open."
+        } catch {
+            pluginMessage = error.localizedDescription
+        }
+    }
+
+    /// Before a send: keep the auto-import plugin installed and current. Returns a note when the
+    /// editor needs a restart to pick it up.
+    func prepareAutoImport() -> String? {
+        guard settings.autoImport, !settings.unrealProjectPath.isEmpty else { return nil }
+        guard let isNew = try? UnrealInbox.installAutoImport(projectPath: settings.unrealProjectPath) else { return nil }
+        return isNew ? "Installed auto-import in the project; restart Unreal once and it will import this take." : nil
+    }
+
     func installLiveLinkPlugin() {
         do {
             let url = try UnrealPlugin.install(projectPath: settings.unrealProjectPath)
@@ -504,6 +523,13 @@ final class AppModel {
         guard var info = selectedTakeInfo else { return }
         info.rating = rating
         save(info)
+        if shouldAutoSend(info) { sendSelectedToUnreal() }
+    }
+
+    /// Rated at or above the auto-send threshold, processed, and not sent yet.
+    func shouldAutoSend(_ info: TakeInfo) -> Bool {
+        settings.autoSendRating > 0 && info.rating >= settings.autoSendRating && info.status == .ready
+            && info.exportedAs == nil && !settings.unrealProjectPath.isEmpty
     }
 
     private func save(_ info: TakeInfo) {
@@ -559,14 +585,18 @@ final class AppModel {
         guard let p = processed, let take = selectedTake else { return }
         do {
             let info = selectedTakeInfo
-            var extras = UnrealInbox.Extras(faceSlate: info?.faceSlate, faceTake: info?.faceTake, wallClockStart: info?.wallClockStart)
+            var extras = UnrealInbox.Extras(faceSlate: info?.faceSlate, faceTake: info?.faceTake,
+                                            wallClockStart: info?.wallClockStart, retargetTo: settings.retargetSpec)
+            let restartNote = prepareAutoImport()
             if let file = info?.audioFile, let start = info?.audioStartMac {
                 extras.audio = SessionStore.takeFolder(session.name, take).appendingPathComponent(file)
                 extras.audioOffset = start - p.startMacTime
             }
             let url = try UnrealInbox.send(p, assetName: assetName(for: take), session: session.name,
                                            projectPath: settings.unrealProjectPath, extras: extras)
-            lastExport = "Sent to \(url.deletingLastPathComponent().path). In Unreal run Inbox/import_inbox.py."
+            lastExport = restartNote ?? (settings.autoImport
+                ? "Sent. Unreal imports it while the editor is open\(settings.retargetToMetaHuman ? " and retargets it to your MetaHuman" : "")."
+                : "Sent to \(url.deletingLastPathComponent().path). In Unreal run Inbox/import_inbox.py.")
             if var info = selectedTakeInfo { info.exportedAs = url.lastPathComponent; save(info) }
         } catch {
             lastExport = error.localizedDescription

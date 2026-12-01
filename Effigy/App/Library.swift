@@ -32,6 +32,11 @@ extension AppModel {
         SessionStore.save(info, session: entry.session)
         if entry.session == session.name, let i = takes.firstIndex(where: { $0.name == info.name }) { takes[i] = info }
         if let i = library.firstIndex(where: { $0.id == entry.id }) { library[i].take = info }
+        if shouldAutoSend(info) {
+            var e = entry
+            e.take = info
+            sendToUnreal([e])
+        }
     }
 
     /// Opens the take in Takes, switching session if needed.
@@ -56,11 +61,15 @@ extension AppModel {
     /// and performer.
     func sendToUnreal(_ entries: [LibraryEntry]) {
         let project = settings.unrealProjectPath
+        let retarget = settings.retargetSpec
+        let restartNote = prepareAutoImport()
+        let tail = restartNote ?? (settings.autoImport ? "Unreal imports them while the editor is open."
+                                                       : "In Unreal run Inbox/import_inbox.py.")
         let names = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, assetName(for: $0)) })
-        runBatch(entries, verb: "Sent", tail: "In Unreal run Inbox/import_inbox.py.") { entry, processed in
+        runBatch(entries, verb: "Sent", tail: tail) { entry, processed in
             let folder = SessionStore.takeFolder(entry.session, entry.take.name)
             var extras = UnrealInbox.Extras(faceSlate: entry.take.faceSlate, faceTake: entry.take.faceTake,
-                                            wallClockStart: entry.take.wallClockStart)
+                                            wallClockStart: entry.take.wallClockStart, retargetTo: retarget)
             if let file = entry.take.audioFile, let start = entry.take.audioStartMac {
                 extras.audio = folder.appendingPathComponent(file)
                 extras.audioOffset = start - processed.startMacTime

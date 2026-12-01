@@ -56,6 +56,30 @@ struct SettingsView: View {
                 Text("Exports are named A_<Character>_<Take>, for example A_\(model.settings.characterName)_SwordSlash_03.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section {
+                Toggle("Import into Unreal automatically", isOn: $model.settings.autoImport)
+                Button("Install Auto-Import in Project") { model.installAutoImport() }
+                    .disabled(model.settings.unrealProjectPath.isEmpty)
+                if let msg = model.pluginMessage {
+                    Text(msg).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                Toggle("Retarget takes to a MetaHuman", isOn: $model.settings.retargetToMetaHuman)
+                if model.settings.retargetToMetaHuman {
+                    TextField("MetaHuman", text: $model.settings.metaHumanTarget,
+                              prompt: Text("First MetaHuman in the project"))
+                }
+                Picker("Send automatically", selection: $model.settings.autoSendRating) {
+                    Text("Off").tag(0)
+                    Text("When rated ★★★ or more").tag(3)
+                    Text("When rated ★★★★ or more").tag(4)
+                    Text("When rated ★★★★★").tag(5)
+                }
+            } header: {
+                Text("Capture to game")
+            } footer: {
+                Text("Auto-import adds a small editor plugin (Python, nothing to compile) that imports what Effigy and Reliquary send while Unreal is open; restart Unreal once after installing. Retargeting makes the IK Rigs and retargeter the first time, in /Game/Effigy/Retarget, then puts every take on your MetaHuman as A_…_MH. For a specific MetaHuman enter its folder, e.g. /Game/MetaHumans/Ash.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Live Link") {
                 Toggle("Stream the skeleton to Unreal", isOn: $model.settings.liveLinkEnabled)
                 TextField("Unreal machine", text: $model.settings.liveLinkHost)

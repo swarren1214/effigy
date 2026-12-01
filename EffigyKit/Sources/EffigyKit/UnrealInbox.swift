@@ -27,10 +27,14 @@ public enum UnrealInbox {
         public var faceSlate: String?
         public var faceTake: Int?
         public var wallClockStart: Date?
+        /// What Unreal retargets the take to: "" = the first MetaHuman in the project, a
+        /// MetaHuman's folder, Blueprint or body mesh path, or "none" to keep the Effigy skeleton.
+        public var retargetTo: String
 
-        public init(audio: URL? = nil, audioOffset: Double = 0, faceSlate: String? = nil, faceTake: Int? = nil, wallClockStart: Date? = nil) {
+        public init(audio: URL? = nil, audioOffset: Double = 0, faceSlate: String? = nil, faceTake: Int? = nil,
+                    wallClockStart: Date? = nil, retargetTo: String = "") {
             self.audio = audio; self.audioOffset = audioOffset; self.faceSlate = faceSlate; self.faceTake = faceTake
-            self.wallClockStart = wallClockStart
+            self.wallClockStart = wallClockStart; self.retargetTo = retargetTo
         }
     }
 
@@ -49,6 +53,7 @@ public enum UnrealInbox {
         if let s = extras.faceSlate { options["faceSlate"] = s }
         if let t = extras.faceTake { options["faceTake"] = String(t) }
         if let d = extras.wallClockStart { options["wallClockStart"] = ISO8601DateFormatter().string(from: d) }
+        options["retargetTo"] = extras.retargetTo
         var companions: [String: (String, UnrealDrop.Source)] = [:]
         if let audio = extras.audio, FileManager.default.fileExists(atPath: audio.path) {
             companions["audio"] = ("\(assetName).wav", .file(audio))
@@ -60,4 +65,15 @@ public enum UnrealInbox {
     }
 
     public static func safeName(_ s: String) -> String { UnrealDrop.safeName(s) }
+
+    /// Installs or updates the HearthInbox editor plugin, which imports drops automatically while
+    /// Unreal is open. Returns true when newly installed (Unreal must be restarted once).
+    @discardableResult
+    public static func installAutoImport(projectPath: String) throws -> Bool {
+        try UnrealDrop.installEditorPlugin(projectPath: projectPath)
+    }
+
+    public static func isAutoImportInstalled(projectPath: String) -> Bool {
+        UnrealProject(path: projectPath).map(UnrealDrop.isEditorPluginInstalled) ?? false
+    }
 }

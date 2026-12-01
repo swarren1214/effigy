@@ -69,6 +69,26 @@ Settings → General.
   written last; one script, `Inbox/import_inbox.py`, imports everything waiting and skips what
   it already imported. Reliquary's Settings has a toggle to drop finished assets there too.
 
+## Phase 6: capture to game
+
+Settings → Unreal → *Capture to game*:
+
+- **Auto-import** installs `Plugins/HearthInbox` in the project: a content-only editor plugin
+  (Python, nothing to compile). Restart Unreal once; after that it checks the Inbox every few
+  seconds while the editor is open (not during Play) and imports anything Effigy or Reliquary
+  sent. `Inbox/import_inbox.py` still works by hand.
+- **Retarget to MetaHuman:** the first take creates `IK_Effigy`, `IK_<body>` and
+  `RTG_Effigy_To_<body>` in `/Game/Effigy/Retarget` (chains auto-mapped, MetaHuman A-pose
+  aligned to Effigy's T-pose), then every take is retargeted to `A_<Character>_<Take>_MH` on the
+  MetaHuman skeleton. The MetaHuman is the first one in the project, or the folder / Blueprint
+  / body mesh you name. The Level Sequence uses the MetaHuman body and animation.
+- **Send automatically** when a take is rated at or above a threshold (it must be processed and
+  not sent yet).
+
+Per take: record → rate → it appears in Unreal on your MetaHuman with a Sequence and dialogue.
+The face is still processed in MetaHuman Animator. Check the retargeter's hands and feet once;
+later takes reuse it.
+
 ## Output
 
 Takes are written as glTF binary (`.glb`) on an Effigy skeleton whose bones are named like the
