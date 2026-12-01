@@ -61,20 +61,31 @@ struct ContentView: View {
                     ForEach(AppMode.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 360)
+                .labelsHidden()
+                .fixedSize()
             }
             ToolbarItem(placement: .status) { ActivityIndicator() }
-            ToolbarItemGroup(placement: .primaryAction) {
+            // Take name and Record stand apart from the inspector toggle: each is its own
+            // toolbar item, so each gets its own glass rather than sharing one container.
+            ToolbarItem(placement: .primaryAction) {
                 TextField("Take name", text: $model.takeName)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 160)
+                    .frame(width: 150)
                     .disabled(model.recordingTake != nil)
                     .help("Name for the next take. A number is added if it's already used.")
+            }
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            ToolbarItem(placement: .primaryAction) {
                 RecordButton()
+            }
+            .sharedBackgroundVisibility(.hidden)
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            ToolbarItem(placement: .primaryAction) {
                 Button("Inspector", systemImage: "sidebar.trailing") { showInspector.toggle() }
                     .help(showInspector ? "Hide the inspector" : "Show the inspector")
             }
         }
+        .toolbar(removing: .title)
         .sheet(isPresented: Binding(get: { model.pairingSheetOpen }, set: { model.setPairingWindow(open: $0) })) {
             AddPhoneSheet()
         }
