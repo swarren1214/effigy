@@ -16,6 +16,8 @@ final class BodyCapture: NSObject, ARSessionDelegate, @unchecked Sendable {
     var onPreview: ((Data) -> Void)?
     /// The floor marker's transform in this device's world (called on `queue`).
     var onMarker: ((simd_float4x4) -> Void)?
+    /// ARKit stopped or couldn't start, with a reason to show (called on `queue`).
+    var onFailure: ((String) -> Void)?
     /// Audio for the recorder (called on `queue`).
     var onAudio: ((CMSampleBuffer) -> Void)?
     /// Every camera frame for the recorder (called on `queue`).
@@ -75,6 +77,24 @@ final class BodyCapture: NSObject, ARSessionDelegate, @unchecked Sendable {
     }
 
     func pause() { session.pause() }
+
+    func session(_ session: ARSession, didFailWithError error: Error) {
+        let code = (error as? ARError)?.code
+        switch code {
+        case .cameraUnauthorized:
+            onFailure?("Camera access is off. Turn it on in Settings → Effigy Camera.")
+        case .unsupportedConfiguration:
+            onFailure?("This device can't track a body.")
+        case .sensorUnavailable, .sensorFailed:
+            onFailure?("The camera isn't available right now. Close other camera apps and try again.")
+        default:
+            onFailure?("Tracking stopped: \(error.localizedDescription)")
+        }
+    }
+
+    func sessionWasInterrupted(_ session: ARSession) {
+        onFailure?("Tracking paused — another app is using the camera, or Effigy Camera isn't full screen.")
+    }
 
     // MARK: ARSessionDelegate
 

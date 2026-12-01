@@ -1,3 +1,4 @@
+import AVFoundation
 import EffigyKit
 import Foundation
 import Observation
@@ -14,9 +15,23 @@ final class CameraModel {
         case connected(String)
     }
 
+    /// A short message that appears at the top of the screen and hides itself.
+    struct Toast: Equatable, Identifiable {
+        enum Kind { case success, info, warning, error }
+        let id = UUID()
+        var kind: Kind
+        var text: String
+    }
+
     var linkState: LinkState = .searching
     var macs: [LinkClient.MacService] = []
+    /// Why the last connection ended or failed; shown on the Connect screen.
     var message: String?
+    var toast: Toast?
+    /// Camera access was turned off in Settings.
+    var cameraDenied = false
+    /// 0…1 while sending a take's files to the Mac.
+    var sendProgress: Double?
     var cameraName = "Camera"
     var colorIndex = 0
     var recordingTake: String?
@@ -40,6 +55,10 @@ final class CameraModel {
         wireUpLink()
         wireUpCapture()
         link.startBrowsing()
+        checkCameraAccess()
+        capture.onFailure = { [weak self] reason in
+            Task { @MainActor in self?.show(.error, reason) }
+        }
         if DeviceInfo.bodyTrackingSupported {
             capture.run()
         } else {
@@ -59,15 +78,23 @@ final class CameraModel {
             Task { @MainActor in
                 self?.linkState = .connected(name)
                 self?.message = nil
+                self?.show(.success, "Connected to \(name)")
                 UIApplication.shared.isIdleTimerDisabled = true
             }
         }
         link.onDisconnected = { [weak self] reason in
             Task { @MainActor in
                 guard let self else { return }
-                if case .connected = self.linkState { self.stopRecordingLocally() }
+                if case .connected = self.linkState {
+                    let wasRecording = self.recordingTake != nil
+                    self.stopRecordingLocally()
+                    self.message = (reason.flatMap { $0.isEmpty ? nil : $0 } ?? "Lost the connection to the Mac.")
+                        + (wasRecording ? " The take was saved on this device." : "")
+                } else if let reason, !reason.isEmpty {
+                    self.message = reason
+                }
                 self.linkState = .searching
-                if let reason, !reason.isEmpty { self.message = reason }
+                self.sendProgress = nil
                 UIApplication.shared.isIdleTimerDisabled = false
             }
         }
@@ -96,6 +123,28 @@ final class CameraModel {
     func disconnect() {
         link.disconnect()
         linkState = .searching
+        message = nil
+    }
+
+    func show(_ kind: Toast.Kind, _ text: String) {
+        let t = Toast(kind: kind, text: text)
+        withAnimation(.snappy) { toast = t }
+        UIAccessibility.post(notification: .announcement, argument: text)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(kind == .error ? 6 : 3.5))
+            if self?.toast?.id == t.id { withAnimation(.snappy) { self?.toast = nil } }
+        }
+    }
+
+    func checkCameraAccess() {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .denied, .restricted: cameraDenied = true
+        default: cameraDenied = false
+        }
+    }
+
+    func openAppSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
     }
 
     private func handle(_ msg: ControlMessage) {
@@ -132,12 +181,27 @@ final class CameraModel {
 
     private func startRecording(_ take: String) {
         let name = cameraName
-        guard let res = capture.session.currentFrame?.camera.imageResolution else { return }
+        guard let res = capture.session.currentFrame?.camera.imageResolution else {
+            let why = "Couldn't record \(take): the camera isn't running."
+            show(.error, why)
+            link.send(.error(why))
+            return
+        }
         recordingTake = take
         recordingStarted = Date()
-        let bridge = self.bridge
-        capture.queue.async {
-            bridge.recorder = try? Recorder(take: take, cameraName: name, width: Int(res.width), height: Int(res.height))
+        let bridge = self.bridge, link = self.link
+        capture.queue.async { [weak self] in
+            do {
+                bridge.recorder = try Recorder(take: take, cameraName: name, width: Int(res.width), height: Int(res.height))
+            } catch {
+                let why = "Couldn't save \(take) on this device: \(error.localizedDescription)"
+                link.send(.error(why))
+                Task { @MainActor in
+                    self?.show(.error, why)
+                    self?.recordingTake = nil
+                    self?.recordingStarted = nil
+                }
+            }
         }
     }
 
@@ -167,8 +231,12 @@ final class CameraModel {
         let folder = Recorder.takesFolder.appendingPathComponent(take, isDirectory: true)
         let link = self.link
         sending = take
+        sendProgress = 0
         Task.detached { [weak self] in
-            let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+            let grandTotal = max(1, files.reduce(Int64(0)) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) })
+            var sent: Int64 = 0
+            var lastReport = Date.distantPast
             for url in files {
                 guard let handle = try? FileHandle(forReadingFrom: url) else { continue }
                 let total = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
@@ -179,11 +247,21 @@ final class CameraModel {
                     let header = FileChunkHeader(take: take, file: url.lastPathComponent, offset: offset, total: total)
                     link.send(kind: .fileChunk, Wire.fileChunkPayload(header: header, bytes: chunk))
                     offset += Int64(chunk.count)
+                    sent += Int64(chunk.count)
+                    if Date().timeIntervalSince(lastReport) > 0.25 {
+                        lastReport = Date()
+                        let p = Double(sent) / Double(grandTotal)
+                        await MainActor.run { self?.sendProgress = p }
+                    }
                 }
                 try? handle.close()
                 link.send(.fileDone(take: take, file: url.lastPathComponent))
             }
-            await MainActor.run { self?.sending = nil }
+            await MainActor.run {
+                self?.sending = nil
+                self?.sendProgress = nil
+                self?.show(.success, "Sent \(take) to the Mac")
+            }
         }
     }
 
@@ -209,7 +287,8 @@ final class CameraModel {
         // On iPad, Split View, Slide Over and Stage Manager can take the app off screen, which
         // pauses ARKit. Tell the Mac so it marks this camera paused instead of guessing.
         paused = !active
-        if active, DeviceInfo.bodyTrackingSupported { capture.run() }
+        if active { checkCameraAccess() }
+        if active, DeviceInfo.bodyTrackingSupported, !cameraDenied { capture.run() }
         tick()
     }
 }

@@ -302,6 +302,9 @@ final class AppModel {
             }
         case .listenerFailed(let reason):
             notify(.error, "Effigy can't listen for cameras", reason + " Check that Local Network access is on for Effigy in System Settings → Privacy & Security.")
+        case .deviceError(let id, let text):
+            let name = cameras.first { $0.id == id }?.name ?? "A camera"
+            notify(.error, "\(name) reported a problem", text)
         case .skeleton, .preview:
             break
         }

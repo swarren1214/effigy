@@ -13,6 +13,7 @@ enum CameraColors {
 struct StreamingView: View {
     @Environment(CameraModel.self) private var model
     @Environment(\.horizontalSizeClass) private var hSize
+    @State private var confirmDisconnect = false
 
     var body: some View {
         GeometryReader { geo in
@@ -29,25 +30,39 @@ struct StreamingView: View {
                     .padding(.vertical, 90)
                     .allowsHitTesting(false)
 
+                if model.recordingTake != nil {
+                    RoundedRectangle(cornerRadius: 0)
+                        .strokeBorder(.red, lineWidth: 4)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+
                 VStack {
                     topBar
                     Spacer()
                 }
-                .padding()
+                .padding(Metrics.content)
 
                 if DeviceInfo.isPad && landscape {
                     HStack {
                         Spacer()
                         statusPanel
                             .frame(width: 360)
-                            .padding()
+                            .padding(Metrics.content)
                     }
                 } else {
                     VStack {
                         Spacer()
-                        statusPanel.padding(8)
+                        statusPanel.padding(Metrics.small)
                     }
                 }
+            }
+            .confirmationDialog(disconnectTitle, isPresented: $confirmDisconnect, titleVisibility: .visible) {
+                Button("Disconnect", role: .destructive) { model.disconnect() }
+                Button("Keep Connected", role: .cancel) {}
+            } message: {
+                Text(disconnectMessage)
             }
             .onAppear { updateOrientation(geo.size) }
             .onChange(of: geo.size) { _, s in updateOrientation(s) }
@@ -60,13 +75,12 @@ struct StreamingView: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 8) {
+        HStack(spacing: Metrics.small + 2) {
+            HStack(spacing: Metrics.small) {
                 Circle().fill(CameraColors.color(model.colorIndex)).frame(width: 10, height: 10)
                 Text(model.cameraName).fontWeight(.semibold)
             }
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            .glassEffect(.regular, in: .capsule)
+            .chip()
 
             if let started = model.recordingStarted {
                 HStack(spacing: 8) {
@@ -75,14 +89,15 @@ struct StreamingView: View {
                         .monospacedDigit()
                 }
                 .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 14).padding(.vertical, 8)
+                .padding(.horizontal, 14).padding(.vertical, Metrics.small)
                 .background(.red, in: .capsule)
                 .accessibilityLabel("Recording")
             }
             Spacer()
-            Text(model.status.bodyTracked ? "Full body in frame" : "Step into view")
+            Label(model.status.bodyTracked ? "Full body in frame" : "Step into view",
+                  systemImage: model.status.bodyTracked ? "figure.stand" : "figure.walk")
                 .font(.subheadline)
-                .padding(.horizontal, 12).padding(.vertical, 6)
+                .padding(.horizontal, Metrics.medium).padding(.vertical, 6)
                 .glassEffect(.regular.tint(model.status.bodyTracked ? .green : .orange), in: .capsule)
         }
     }
@@ -93,28 +108,39 @@ struct StreamingView: View {
     }
 
     private var statusPanel: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Metrics.medium + 2) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Streaming to \(macName)").font(.headline)
                     if let take = model.recordingTake {
-                        Text("Take \(take) · started on the Mac").font(.subheadline).foregroundStyle(.secondary)
+                        Text("Recording \(take) · controlled by the Mac").font(.subheadline).foregroundStyle(.secondary)
                     } else if let sending = model.sending {
                         Text("Sending \(sending) to the Mac…").font(.subheadline).foregroundStyle(.secondary)
                     } else {
-                        Text("Waiting for the Mac to record").font(.subheadline).foregroundStyle(.secondary)
+                        Text("Ready · the Mac starts and stops recording").font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
-                Button("Disconnect", systemImage: "xmark") { model.disconnect() }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glass)
+                Button("Disconnect", systemImage: "xmark") {
+                    if model.recordingTake != nil || model.sending != nil { confirmDisconnect = true } else { model.disconnect() }
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.glass)
+                .accessibilityHint("Stops streaming to the Mac")
+            }
+            if let p = model.sendProgress {
+                ProgressView(value: p) {
+                    Text("Sending full-quality video").font(.footnote)
+                } currentValueLabel: {
+                    Text("\(Int(p * 100))%").font(.footnote).monospacedDigit()
+                }
             }
             Grid(horizontalSpacing: 12) {
                 GridRow {
                     stat("Frame rate", "\(Int(model.status.fps)) fps")
                     stat("Joints", "\(model.status.trackedJoints) of \(TrackedJoint.count)")
-                    stat("Battery", model.status.battery < 0 ? "—" : "\(Int(model.status.battery * 100))%")
+                    stat("Battery", model.status.battery < 0 ? "—" : "\(Int(model.status.battery * 100))%",
+                 color: model.status.battery >= 0 && model.status.battery < 0.15 && !model.status.charging ? .orange : .primary)
                     stat("Heat", heatText, color: model.status.thermal >= 2 ? .orange : .green)
                 }
             }
@@ -124,6 +150,14 @@ struct StreamingView: View {
                     .font(.subheadline)
                     .foregroundStyle(model.status.markerSeen ? .green : .orange)
             }
+            if model.status.thermal >= 3 {
+                StatusLine(kind: .error, text: "This device is hot. Tracking may slow down — give it shade or a break.")
+            } else if model.status.thermal == 2 {
+                StatusLine(kind: .warning, text: "This device is warm. Keep it out of direct sun.")
+            }
+            if model.status.battery >= 0, model.status.battery < 0.15, !model.status.charging {
+                StatusLine(kind: .warning, text: "Battery low. Plug in before the next take.")
+            }
             if DeviceInfo.isPad {
                 Text("Keep Effigy Camera full screen. Split View or Stage Manager pauses tracking.")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -132,8 +166,18 @@ struct StreamingView: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
-        .padding(18)
-        .glassEffect(.regular, in: .rect(cornerRadius: 28))
+        .padding(Metrics.content + 2)
+        .glassEffect(.regular, in: .rect(cornerRadius: Metrics.panelRadius))
+    }
+
+    private var disconnectTitle: String {
+        model.recordingTake != nil ? "Disconnect while recording?" : "Disconnect while sending?"
+    }
+
+    private var disconnectMessage: String {
+        model.recordingTake != nil
+            ? "The take stops on this device and is saved here, but the Mac won't get it."
+            : "The Mac won't get this take's full-quality video. Its live recording is kept."
     }
 
     private var heatText: String {

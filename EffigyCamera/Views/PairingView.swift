@@ -11,15 +11,28 @@ struct PairingView: View {
         return nil
     }
 
+    private var isConnecting: Bool {
+        if case .connecting = model.linkState { return true }
+        return false
+    }
+
     var body: some View {
         NavigationStack {
             List {
+                if let message = model.message {
+                    Section {
+                        StatusLine(kind: .warning, text: message)
+                            .font(.subheadline)
+                    }
+                }
                 Section {
                     if model.macs.isEmpty {
                         ContentUnavailableView {
                             Label("Looking for Macs", systemImage: "desktopcomputer")
                         } description: {
                             Text("Open Effigy on your Mac. Macs on the same Wi-Fi show up here.")
+                        } actions: {
+                            ProgressView()
                         }
                     }
                     ForEach(model.macs) { mac in
@@ -31,16 +44,18 @@ struct PairingView: View {
                                 Spacer()
                                 if case .connecting(let name) = model.linkState, name == mac.name {
                                     ProgressView()
+                                } else {
+                                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                                 }
                             }
+                            .padding(.vertical, Metrics.xSmall)
                         }
+                        .disabled(isConnecting)
                     }
                 } header: {
                     Text("Nearby Macs")
                 } footer: {
-                    if let message = model.message {
-                        Text(message).foregroundStyle(.orange)
-                    }
+                    Text("Not seeing your Mac? Both need to be on the same Wi-Fi, and Local Network access must be on for Effigy Camera in Settings → Privacy & Security.")
                 }
             }
             .navigationTitle("Connect to a Mac")
@@ -53,7 +68,7 @@ struct PairingView: View {
     }
 
     private var codeSheet: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: Metrics.large - 4) {
             Text("Enter the code on your Mac")
                 .font(.title2.bold())
                 .multilineTextAlignment(.center)
@@ -68,16 +83,14 @@ struct PairingView: View {
                 .multilineTextAlignment(.center)
                 .focused($codeFocused)
                 .padding(.vertical, 10)
-                .glassEffect(.regular, in: .rect(cornerRadius: 16))
+                .glassEffect(.regular, in: .rect(cornerRadius: Metrics.cardRadius))
                 .onChange(of: code) { _, new in
                     code = String(new.filter(\.isNumber).prefix(6))
                     codeWrong = false
                 }
                 .accessibilityLabel("Pairing code")
             if codeWrong {
-                Text("That code doesn't match. Check the Mac and try again.")
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
+                StatusLine(kind: .error, text: "That code doesn't match. Check the code on the Mac and try again.")
             }
             HStack {
                 Button("Cancel", role: .cancel) { model.disconnect() }
@@ -91,7 +104,8 @@ struct PairingView: View {
                 .disabled(code.count != 6)
             }
         }
-        .padding(24)
+        .padding(Metrics.large)
+        .sensoryFeedback(.error, trigger: codeWrong) { _, new in new }
         .onAppear {
             code = ""
             codeFocused = true

@@ -87,6 +87,8 @@ final class DeviceHub: @unchecked Sendable {
         case takeFinished(String, take: String, files: [TakeFileInfo])
         case fileReceived(String, take: String, file: String)
         case listenerFailed(String)
+        /// A problem the device reported (e.g. it couldn't start recording).
+        case deviceError(String, String)
     }
 
     let macID: String
@@ -221,6 +223,8 @@ final class DeviceHub: @unchecked Sendable {
             onEvent?(.takeFinished(link.id, take: take, files: files))
         case .fileDone(let take, let file):
             onEvent?(.fileReceived(link.id, take: take, file: file))
+        case .error(let text):
+            onEvent?(.deviceError(link.id, text))
         default:
             break
         }
