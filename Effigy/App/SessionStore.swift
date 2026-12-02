@@ -45,6 +45,9 @@ struct AppSettings: Codable, Equatable {
     // Mac cameras (webcams) to reopen at launch
     var macCameraIDs: [String] = []
 
+    /// Check GitHub for new versions and download them in the background.
+    var autoUpdate = true
+
     var retargetSpec: String { retargetToMetaHuman ? metaHumanTarget.trimmingCharacters(in: .whitespaces) : "none" }
 
     init() {}
@@ -78,6 +81,7 @@ struct AppSettings: Codable, Equatable {
         autoSendRating = v(.autoSendRating, d.autoSendRating)
         previewCharacterPath = v(.previewCharacterPath, d.previewCharacterPath)
         macCameraIDs = v(.macCameraIDs, d.macCameraIDs)
+        autoUpdate = v(.autoUpdate, d.autoUpdate)
     }
 
     static var folder: URL {

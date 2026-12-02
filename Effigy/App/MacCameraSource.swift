@@ -66,10 +66,10 @@ final class MacCameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     func start() { queue.async { self.session.startRunning() } }
     func stop() { queue.async { self.session.stopRunning() } }
 
-    /// Lens from the camera's field of view: a pinhole with the centre in the middle. Body
-    /// calibration refines the focal length.
+    /// Lens from a typical webcam's field of view (macOS doesn't report it): a pinhole with the
+    /// centre in the middle. Body calibration refines the focal length.
     private func lens(width: Int, height: Int) -> CameraLens {
-        let fov = Float(device.activeFormat.videoFieldOfView) * .pi / 180
+        let fov: Float = 72 * .pi / 180
         let f = Float(width) / 2 / tan(max(0.2, fov) / 2)
         return CameraLens(fx: f, fy: f, cx: Float(width) / 2, cy: Float(height) / 2, width: width, height: height)
     }

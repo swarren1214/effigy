@@ -36,8 +36,36 @@ struct SettingsView: View {
                 LabeledContent("Sessions", value: SessionStore.root.path)
                 Button("Show in Finder") { NSWorkspace.shared.open(SessionStore.root) }
             }
+            Section("Updates") {
+                Toggle("Download new versions automatically", isOn: $model.settings.autoUpdate)
+                LabeledContent("Version", value: model.updater.currentVersion)
+                LabeledContent("Status", value: updateStatus)
+                HStack {
+                    if model.updater.readyRelease != nil {
+                        Button("Relaunch to Update") { model.updater.installAndRelaunch() }
+                            .buttonStyle(.borderedProminent)
+                    } else {
+                        Button("Check Now") { Task { await model.updater.check(userInitiated: true) } }
+                    }
+                    Button("Release Notes") { model.updater.openReleasePage() }
+                }
+                Text("Effigy checks GitHub (swarren1214/effigy) when it opens and every few hours. Updates are only installed if they're signed by the same developer as this copy.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
+    }
+
+    private var updateStatus: String {
+        switch model.updater.phase {
+        case .idle: return "Not checked yet"
+        case .checking: return "Checking…"
+        case .upToDate: return "Up to date" + (model.updater.lastChecked.map { " · checked \($0.formatted(date: .omitted, time: .shortened))" } ?? "")
+        case .downloading(let r): return "Downloading \(r.version)…"
+        case .ready(let r): return "\(r.version) is ready to install"
+        case .installing: return "Installing…"
+        case .failed(let why): return why
+        }
     }
 
     private var unreal: some View {

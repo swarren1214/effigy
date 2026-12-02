@@ -53,6 +53,7 @@ enum NoticeAction: Equatable {
     case openTake(String)
     case runFinalPass(String)
     case reprocess(String)
+    case installUpdate
 
     var title: String {
         switch self {
@@ -62,6 +63,7 @@ enum NoticeAction: Equatable {
         case .openTake: return "Open Take"
         case .runFinalPass: return "Try Again"
         case .reprocess: return "Try Again"
+        case .installUpdate: return "Relaunch to Update"
         }
     }
 }
@@ -99,6 +101,7 @@ extension AppModel {
         case .reprocess(let take):
             mode = .takes
             select(take)
+        case .installUpdate: updater.installAndRelaunch()
         }
     }
 }

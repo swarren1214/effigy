@@ -274,7 +274,10 @@ struct ActivityIndicator: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if let text = activity {
+        if activity == nil, let r = model.updater.readyRelease {
+            Button("Update to \(r.version)", systemImage: "arrow.down.circle") { model.updater.installAndRelaunch() }
+                .help("Effigy \(r.version) has downloaded. Relaunch to finish updating.")
+        } else if let text = activity {
             HStack(spacing: Metrics.small) {
                 ProgressView().controlSize(.small)
                 Text(text).font(.callout).foregroundStyle(.secondary).monospacedDigit()
@@ -286,6 +289,7 @@ struct ActivityIndicator: View {
 
     private var activity: String? {
         if let p = model.libraryProgress { return "Processing \(min(p.done + 1, p.total)) of \(p.total)…" }
+        if let p = model.importProgress { return "Importing \(min(p.done + 1, p.total)) of \(p.total)…" }
         if let running = model.finalPassProgress.first {
             return "Final pass on \(running.key) — \(Int(running.value * 100))%"
         }

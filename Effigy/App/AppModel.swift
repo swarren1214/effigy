@@ -61,6 +61,18 @@ final class AppModel {
     var library: [LibraryEntry] = []
     var librarySelection: Set<LibraryEntry.ID> = []
     var libraryProgress: (done: Int, total: Int)?
+    /// Animation files imported from other tools (see ImportedClips.swift).
+    var clips: [ImportedClip] = []
+    var importProgress: (done: Int, total: Int)?
+    /// The single selected library item, solved for the preview, and where its playhead is.
+    var libraryPreview: ProcessedTake?
+    var libraryPreviewItemID: String?
+    var libraryPreviewLoading = false
+    var libraryPlayhead = 0
+    @ObservationIgnored var libraryPreviewKey: String?
+    @ObservationIgnored var libraryPreviewTask: Task<Void, Never>?
+    /// Imported clips' motion, read once per clip.
+    @ObservationIgnored var clipMotions: [String: ImportedMotion] = [:]
 
     // Accuracy of the selected take (Phase A)
     var accuracy: AccuracyReport?
@@ -87,6 +99,8 @@ final class AppModel {
     var finalPassProgress: [String: Double] = [:]
 
     let calibration = CalibrationController()
+    /// Updates from GitHub Releases (Updater.swift).
+    let updater = Updater()
 
     nonisolated let engine = LiveEngine()
     private let hub: DeviceHub
@@ -135,6 +149,7 @@ final class AppModel {
         face.onReply = { [weak self] r in Task { @MainActor in self?.faceReply = r } }
         audioInputs = AudioCapture.inputDevices()
         applySettings(restartAudio: true)
+        updater.start(model: self)
     }
 
     /// Pushes settings out to the audio input, Live Link stream and face device.

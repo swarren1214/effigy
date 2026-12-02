@@ -191,9 +191,13 @@ public enum BVHWriter {
         let bones = EffigySkeleton.bones
         let rest = take.rest
         var out = "HIERARCHY\n"
+        // BVH motion rows list channels in the order the hierarchy declares joints (depth
+        // first), which isn't bone-index order once the fingers are in.
+        var order: [Int] = []
         func fmt(_ v: Float) -> String { String(format: "%.4f", v) }
         func writeBone(_ i: Int, depth: Int) {
             let pad = String(repeating: "  ", count: depth)
+            order.append(i)
             let o = (i == 1 ? rest.offsets[1] : rest.offsets[i]) * 100
             out += pad + (i == 0 ? "ROOT " : "JOINT ") + bones[i].name + "\n" + pad + "{\n"
             out += pad + "  OFFSET \(fmt(o.x)) \(fmt(o.y)) \(fmt(o.z))\n"
@@ -219,7 +223,7 @@ public enum BVHWriter {
         out += "MOTION\nFrames: \(take.frames.count)\nFrame Time: \(String(format: "%.6f", 1 / take.fps))\n"
         for (f, frame) in take.frames.enumerated() {
             var row: [String] = []
-            for i in bones.indices {
+            for i in order {
                 if i == 0 { let t = frame.rootTranslation * 100; row += [fmt(t.x), fmt(t.y), fmt(t.z)] }
                 if i == 1 { let t = frame.pelvisTranslation * 100; row += [fmt(t.x), fmt(t.y), fmt(t.z)] }
                 let e = eulers[i][f]

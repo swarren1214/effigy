@@ -13,6 +13,9 @@ struct EffigyApp: App {
         }
         .defaultSize(width: 1440, height: 900)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { Task { await model.updater.check(userInitiated: true) } }
+            }
             CommandGroup(after: .newItem) {
                 Button(model.recordingTake == nil ? "Record" : "Stop Recording") { model.toggleRecording() }
                     .keyboardShortcut("r", modifiers: [.command])

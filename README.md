@@ -18,6 +18,21 @@ plugged in by USB and unlocked. Output goes to `build.log`.
 Or open `Effigy.xcodeproj` in Xcode and run the `Effigy` or `EffigyCamera` scheme.
 Requires Xcode 26+, macOS 26+, iOS 26+, and a device with an A12 chip or newer for body tracking.
 
+## Releases and updates
+
+Effigy updates itself from this repository's GitHub Releases. It checks when it opens and every
+six hours (Settings → General → Updates; Effigy → Check for Updates…), downloads
+`Effigy-<version>.zip` in the background, and offers **Relaunch to Update**. A download is only
+installed if it's Effigy, the version the release names, and signed by the same certificate as
+the running copy.
+
+To publish a release: write `scripts/RELEASE_NOTES.md` (first line `# Effigy 1.2.0`, then the
+notes), then double-click `scripts/release.command`. It sets the version and build number, runs
+the tests, builds and zips the app, installs it here, commits, tags `v1.2.0`, pushes and creates
+the GitHub release. Without a notes file it asks for the version and GitHub writes the notes.
+Pushing needs your usual GitHub sign-in; creating the release uses GitHub CLI if it's signed in,
+otherwise the same sign-in git uses.
+
 ## Use
 
 1. Open Effigy on the Mac. Open Effigy Camera on each device (same Wi-Fi).
@@ -88,6 +103,29 @@ Settings → Unreal → *Capture to game*:
 Per take: record → rate → it appears in Unreal on your MetaHuman with a Sequence and dialogue.
 The face is still processed in MetaHuman Animator. Check the retargeter's hands and feet once;
 later takes reuse it.
+
+## Imported animations
+
+Library → **Import Animations…** (or drop files on the library) brings in animation from other
+tools, so stock and purchased clips sit beside your takes:
+
+- **BVH** and **glTF / GLB** are read directly. **FBX**, **USD / USDZ** and **DAE** are converted
+  with Blender in the background (it must be installed; nothing opens on screen).
+- Bones are matched by name — Mixamo, UE5 Mannequin / MetaHuman, Unity humanoid, Rigify,
+  3ds Max Biped, Daz, Character Creator, CMU and ARKit rigs all work. Up axis, facing and units
+  (cm, m) are worked out from the rest pose. Joints the file doesn't have (eyes, toes, extra spine
+  segments, clavicles) are carried by the nearest bone; finger bones become finger bends.
+- The clip is solved onto the Effigy skeleton exactly like a take, so preview, export and
+  **Send to Unreal** (into `/Game/Effigy/Imported`, retargeted to your MetaHuman) all work the same.
+- Select one item to preview it under the table (play, scrub, loop; character and skeleton).
+  Takes preview there too.
+- The inspector edits an imported clip without touching the file: **speed** (0.1×–4×), **In/Out**
+  trim (pin to the playhead), **reverse**, **mirror**, **in place** (removes travel for cycles) and
+  **root motion**. The preview follows as you drag.
+- Stored in `~/Movies/Effigy/_Imported/<id>/`: `clip.json` (name, rating, edits), `motion.efm`
+  (the clip on Effigy's joints) and `Source/` (a copy of the original).
+
+Positions carry the motion, so bone twist the joints can't show (forearm roll) isn't kept.
 
 ## Hand poses
 

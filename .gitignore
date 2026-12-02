@@ -6,3 +6,4 @@ xcuserdata/
 .swiftpm/
 build.log
 .DS_Store
+scripts/RELEASE_NOTES.md
