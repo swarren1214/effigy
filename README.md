@@ -143,7 +143,9 @@ The Takes view shows any mix of three layers (toolbar at the top left of the pre
   Pick the camera when there's more than one. Needs takes recorded with this version of
   Effigy Camera (it writes `<Cam>.camera.json`) and the phone's files received.
 - **Skeleton:** the solved Effigy skeleton, always drawn on top.
-- **Character:** the built-in mannequin, or **Load Character…** for a rigged `.usdz`, `.scn`
+- **Character:** the built-in character (Quaternius "Universal Base Characters", CC0 — a textured,
+  skinned human on a UE5 Mannequin skeleton, in `Effigy/Resources/PreviewCharacter.usdz`), the
+  simple capsule mannequin, or **Load Character…** for a rigged `.usdz`, `.scn`
   or `.dae` whose bones use UE5 Mannequin / MetaHuman names. Its bind pose (T or A) is lined up
   to Effigy's automatically and it's scaled to the performer's hip height. To use a MetaHuman,
   export its body from Unreal or Blender as USD.

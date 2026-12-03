@@ -39,7 +39,7 @@ struct AppSettings: Codable, Equatable {
     var autoSendRating = 0
 
     // Take preview
-    /// A rigged character file for the preview; "" = the built-in mannequin.
+    /// A rigged character file for the preview; "" = the bundled character, "mannequin" = the capsule figure.
     var previewCharacterPath = ""
 
     // Mac cameras (webcams) to reopen at launch

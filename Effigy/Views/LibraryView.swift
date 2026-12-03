@@ -272,7 +272,11 @@ struct LibraryPreview: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: Metrics.panelRadius))
         .padding(Metrics.small)
-        .onChange(of: model.libraryPreviewItemID) { stop() }
+        .onChange(of: model.libraryPreviewItemID) {
+            stop()
+            if model.libraryPreviewItemID != nil { play() }   // selecting something starts it looping
+        }
+        .onAppear { if model.libraryPreview != nil { play() } }
         .onDisappear { stop() }
     }
 
@@ -280,6 +284,7 @@ struct LibraryPreview: View {
         HStack(spacing: 10) {
             Toggle("Skeleton", systemImage: "figure.stand", isOn: $layers.skeleton)
             Toggle("Character", systemImage: "person.fill", isOn: $layers.character)
+            if layers.character { CharacterMenu() }
         }
         .toggleStyle(.button)
         .controlSize(.small)

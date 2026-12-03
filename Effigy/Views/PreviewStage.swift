@@ -111,11 +111,7 @@ struct PreviewStage: View {
             Toggle("Skeleton", systemImage: "figure.stand", isOn: $model.previewLayers.skeleton)
             Toggle("Character", systemImage: "person.fill", isOn: $model.previewLayers.character)
             if model.previewLayers.character {
-                Menu(model.settings.previewCharacterPath.isEmpty ? "Mannequin"
-                     : URL(fileURLWithPath: model.settings.previewCharacterPath).deletingPathExtension().lastPathComponent) {
-                    Button("Built-in Mannequin") { model.settings.previewCharacterPath = ""; model.saveSettings() }
-                    Button("Load Character…") { chooseCharacter() }
-                }
+                CharacterMenu()
                 .fixedSize()
             }
         }
@@ -123,16 +119,6 @@ struct PreviewStage: View {
         .controlSize(.small)
         .chip()
         .padding(Metrics.medium)
-    }
-
-    private func chooseCharacter() {
-        let panel = NSOpenPanel()
-        panel.message = "Choose a rigged character (.usdz, .scn or .dae) with UE5 Mannequin or MetaHuman bone names"
-        panel.allowedContentTypes = ["usdz", "usd", "usdc", "scn", "dae"].compactMap { UTType(filenameExtension: $0) }
-        if panel.runModal() == .OK, let url = panel.url {
-            model.settings.previewCharacterPath = url.path
-            model.saveSettings()
-        }
     }
 
     // MARK: Footage
@@ -210,6 +196,8 @@ struct PlayerLayerView: NSViewRepresentable {
 
 /// The SceneKit layer: skeleton and character, through a recorded camera's lens or orbitable.
 struct SceneStage: NSViewRepresentable {
+    /// `previewCharacterPath` value for the capsule figure.
+    static let simpleMannequin = "mannequin"
     var frame: SolvedFrame?
     var rest: RestSkeleton
     var layers: PreviewLayers
@@ -293,11 +281,16 @@ struct SceneStage: NSViewRepresentable {
             characterLoadedFrom = path
             characterNode.childNodes.forEach { $0.removeFromParentNode() }
             var loaded: PreviewCharacter = BuiltInMannequin()
-            if !path.isEmpty {
-                do {
-                    loaded = try ImportedCharacter(url: URL(fileURLWithPath: path))
-                } catch {
-                    onError("\(error.localizedDescription) Showing the built-in mannequin instead.")
+            if path != SceneStage.simpleMannequin {
+                // "" = the bundled character (Quaternius Universal Base Characters, CC0).
+                let url = path.isEmpty ? Bundle.main.url(forResource: "PreviewCharacter", withExtension: "usdz")
+                                       : URL(fileURLWithPath: path)
+                if let url {
+                    do {
+                        loaded = try ImportedCharacter(url: url)
+                    } catch {
+                        onError("\(error.localizedDescription) Showing the simple mannequin instead.")
+                    }
                 }
             }
             character = loaded
@@ -329,5 +322,34 @@ struct SceneStage: NSViewRepresentable {
             geo.materials = [m]
             floor.geometry = geo
         }
+    }
+}
+
+/// Which character the previews show: the bundled one, the simple capsule figure, or a file.
+struct CharacterMenu: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let path = model.settings.previewCharacterPath
+        Menu(path.isEmpty ? "Character" : path == SceneStage.simpleMannequin ? "Mannequin"
+             : URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent) {
+            Button("Built-in Character") { set("") }
+            Button("Simple Mannequin") { set(SceneStage.simpleMannequin) }
+            Divider()
+            Button("Load Character…") { choose() }
+        }
+        .fixedSize()
+    }
+
+    private func set(_ path: String) {
+        model.settings.previewCharacterPath = path
+        model.saveSettings()
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.message = "Choose a rigged character (.usdz, .scn or .dae) with UE5 Mannequin or MetaHuman bone names"
+        panel.allowedContentTypes = ["usdz", "usd", "usdc", "scn", "dae"].compactMap { UTType(filenameExtension: $0) }
+        if panel.runModal() == .OK, let url = panel.url { set(url.path) }
     }
 }
