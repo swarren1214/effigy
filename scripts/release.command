@@ -10,7 +10,8 @@
 #
 # Steps: set the version and build number, run the EffigyKit tests, build Effigy (Release,
 # signed as usual), zip it, install it in /Applications, commit, tag vX.Y.Z, push, and create
-# the GitHub release with Effigy-X.Y.Z.zip attached. Everything goes to build.log too.
+# the GitHub release with Effigy-X.Y.Z.zip (what installed copies update from) and
+# Effigy-X.Y.Z.dmg (for installing by hand) attached. Everything goes to build.log too.
 cd "$(dirname "$0")/.."
 REPO="swarren1214/effigy"
 DD="build/DerivedData"
@@ -85,6 +86,14 @@ export GIT_TERMINAL_PROMPT=0
     ZIP="$OUT/Effigy-$version.zip"
     ditto -c -k --keepParent "$APP" "$ZIP" || fail "couldn't zip the app"
     echo "Built $ZIP ($(du -h "$ZIP" | cut -f1))"
+    # A disk image for people installing by hand: the app beside a shortcut to Applications.
+    DMG="$OUT/Effigy-$version.dmg"
+    stage=$(mktemp -d)
+    cp -R "$APP" "$stage/" && ln -s /Applications "$stage/Applications"
+    hdiutil create -volname "Effigy $version" -srcfolder "$stage" -ov -format UDZO "$DMG" > "$OUT/hdiutil.log" 2>&1 \
+        || { tail -5 "$OUT/hdiutil.log"; fail "couldn't make the disk image"; }
+    rm -rf "$stage"
+    echo "Built $DMG ($(du -h "$DMG" | cut -f1))"
 
     osascript -e 'tell application "Effigy" to quit' >/dev/null 2>&1 || true
     sleep 1
@@ -109,10 +118,10 @@ export GIT_TERMINAL_PROMPT=0
     echo "=== GitHub release ==="
     if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
         if [ -s "$notes" ]; then
-            gh release create "v$version" "$ZIP" --repo "$REPO" --title "Effigy $version" --notes-file "$notes" \
+            gh release create "v$version" "$ZIP" "$DMG" --repo "$REPO" --title "Effigy $version" --notes-file "$notes" \
                 || fail "couldn't create the release"
         else
-            gh release create "v$version" "$ZIP" --repo "$REPO" --title "Effigy $version" --generate-notes \
+            gh release create "v$version" "$ZIP" "$DMG" --repo "$REPO" --title "Effigy $version" --generate-notes \
                 || fail "couldn't create the release"
         fi
     else
@@ -129,6 +138,8 @@ print(json.dumps(d))' "v$version" "Effigy $version" "$notes")
         upload=$(printf '%s' "$resp" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin)["upload_url"].split("{")[0])')
         curl -fsS -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/zip" \
             --data-binary @"$ZIP" "$upload?name=Effigy-$version.zip" > /dev/null || fail "couldn't upload the app to the release"
+        curl -fsS -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/x-apple-diskimage" \
+            --data-binary @"$DMG" "$upload?name=Effigy-$version.dmg" > /dev/null || fail "couldn't upload the disk image to the release"
     fi
     rm -f "$NOTES_SOURCE"
     echo "Released https://github.com/$REPO/releases/tag/v$version"

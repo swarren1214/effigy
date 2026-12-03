@@ -58,6 +58,11 @@ public struct TakeInfo: Codable, Sendable, Equatable {
     public var finalPassNote: String?
     /// Held hand poses (weapon grip, fist, …) laid over the captured fingers.
     public var handPoses: [HandPoseRegion]?
+    /// The camera (device ID) whose recorded movement and lens are sent to Unreal as a Cine
+    /// Camera with the take; nil = none.
+    public var shotCameraID: String?
+    /// Send that camera's video too, as a reference plate (nil = yes).
+    public var shotPlate: Bool?
 
     public init(name: String, createdAt: Date, macStartTime: Double, devices: [TakeDevice]) {
         self.name = name; self.createdAt = createdAt; self.macStartTime = macStartTime; self.devices = devices

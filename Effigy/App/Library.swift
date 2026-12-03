@@ -291,6 +291,11 @@ extension AppModel {
                     extras.audio = folder.appendingPathComponent(file)
                     extras.audioOffset = start - processed.startMacTime
                 }
+                if let shot = AppModel.shotCamera(folder: folder, info: entry.take,
+                                                  calibrations: SessionStore.loadCalibration(entry.session), take: processed) {
+                    extras.camera = shot.camera
+                    extras.plate = shot.plate
+                }
             }
             let url = try UnrealInbox.send(processed, assetName: names[item.id]!, session: item.group, projectPath: project, extras: extras)
             return url.lastPathComponent

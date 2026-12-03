@@ -35,6 +35,8 @@ public struct ProcessedTake: Sendable {
     public var curls: [FingerCurls] = []
     /// How accurate the take is (Phase A).
     public var accuracy: AccuracyReport?
+    /// How far up (metres) floor snap moved the take; recorded cameras move with it.
+    public var floorShift: Float = 0
     public var duration: Double { Double(max(0, poses.count - 1)) / fps }
 }
 
@@ -111,7 +113,11 @@ public enum TakeProcessor {
         let steadiness = Accuracy.boneSteadiness(fused)
         var poses = fused
         if settings.smoothing { poses = OfflineSmoothing.smooth(poses, fps: fps, strength: settings.smoothingStrength) }
-        if settings.floorSnap { poses = Cleanup.floorSnap(poses) }
+        var floorShift: Float = 0
+        if settings.floorSnap {
+            floorShift = Cleanup.floorOffset(poses)
+            poses = Cleanup.floorSnap(poses)
+        }
         let contacts = Cleanup.detectContacts(poses, fps: fps)
         if settings.footLocking { poses = Cleanup.lockFeet(poses, contacts: contacts, strength: settings.footLockStrength) }
 
@@ -146,6 +152,7 @@ public enum TakeProcessor {
         var take = ProcessedTake(fps: fps, poses: poses, frames: solved, rest: restSkeleton, contacts: contacts,
                                  quality: quality, coverage: coverage, startMacTime: trimStart)
         take.curls = curls
+        take.floorShift = floorShift
         let named: ([String: Float]) -> [String: Float] = { d in
             Dictionary(uniqueKeysWithValues: d.map { (cameraNames[$0.key] ?? $0.key, $0.value) })
         }

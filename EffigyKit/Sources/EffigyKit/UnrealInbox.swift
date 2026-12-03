@@ -30,6 +30,10 @@ public enum UnrealInbox {
         /// What Unreal retargets the take to: "" = the first MetaHuman in the project, a
         /// MetaHuman's folder, Blueprint or body mesh path, or "none" to keep the Effigy skeleton.
         public var retargetTo: String
+        /// A recorded camera to rebuild as a Cine Camera in the take's Level Sequence, and its
+        /// video to use as a reference plate.
+        public var camera: ShotCamera?
+        public var plate: URL?
 
         public init(audio: URL? = nil, audioOffset: Double = 0, faceSlate: String? = nil, faceTake: Int? = nil,
                     wallClockStart: Date? = nil, retargetTo: String = "") {
@@ -57,6 +61,13 @@ public enum UnrealInbox {
         var companions: [String: (String, UnrealDrop.Source)] = [:]
         if let audio = extras.audio, FileManager.default.fileExists(atPath: audio.path) {
             companions["audio"] = ("\(assetName).wav", .file(audio))
+        }
+        if let camera = extras.camera {
+            companions["camera"] = ("\(assetName).camera.json", .data(try camera.encoded()))
+            options["heroCamera"] = camera.cameraName
+            if let plate = extras.plate, FileManager.default.fileExists(atPath: plate.path) {
+                companions["plate"] = ("\(assetName).\(plate.pathExtension.isEmpty ? "mov" : plate.pathExtension)", .file(plate))
+            }
         }
         return try UnrealDrop.deliver(projectPath: projectPath, tool: "Effigy", group: session, kind: .animation,
                                       destination: destination(session: session),

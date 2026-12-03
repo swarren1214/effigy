@@ -502,6 +502,7 @@ final class AppModel {
         recordingStartMac = monotonicNow()
         var info = TakeInfo(name: name, createdAt: Date(), macStartTime: recordingStartMac, devices: [])
         info.wallClockStart = Date()
+        if let hero = session.heroCameraID, cams.contains(where: { $0.id == hero }) { info.shotCameraID = hero }
         if settings.audioEnabled, audio.running {
             audio.beginFile(folder.appendingPathComponent("Dialogue.wav"))
             info.audioFile = "Dialogue.wav"
@@ -599,6 +600,55 @@ final class AppModel {
         return nil
     }
 
+    /// The take's chosen shot camera, lined up with a processed take, and its video when the
+    /// take wants the plate sent. Nil when the take has none chosen or its files are missing.
+    nonisolated static func shotCamera(folder: URL, info: TakeInfo, calibrations: [String: DeviceCalibration],
+                                       take: ProcessedTake) -> (camera: ShotCamera, plate: URL?)? {
+        guard let id = info.shotCameraID, let d = info.devices.first(where: { $0.deviceID == id }),
+              !isMacCamera(id) else { return nil }
+        let stem = d.cameraName.replacingOccurrences(of: " ", with: "")
+        guard let ci = CameraInfo.read(folder.appendingPathComponent("\(stem).camera.json")),
+              let url = bestJoints(in: folder, device: d), let frames = try? JointsFile.read(url),
+              let camera = ShotCamera.build(name: d.cameraName, path: CameraPath(frames: frames), info: ci, clock: d.clock,
+                                            calibration: calibrations[id] ?? .uncalibrated(id), take: take) else { return nil }
+        let video = folder.appendingPathComponent("\(stem).mov")
+        let wantPlate = info.shotPlate != false && FileManager.default.fileExists(atPath: video.path)
+        return (camera, wantPlate ? video : nil)
+    }
+
+    /// Cameras of a take that can be sent as its shot camera (a phone with lens data).
+    nonisolated static func shotCameraChoices(folder: URL, info: TakeInfo) -> [TakeDevice] {
+        info.devices.filter { d in
+            let stem = d.cameraName.replacingOccurrences(of: " ", with: "")
+            return !isMacCamera(d.deviceID)
+                && FileManager.default.fileExists(atPath: folder.appendingPathComponent("\(stem).camera.json").path)
+        }
+    }
+
+    func setShotCamera(_ id: String?) {
+        guard var info = selectedTakeInfo else { return }
+        info.shotCameraID = id
+        save(info)
+        process(info.name, debounce: true)      // the hero camera weighs more and gets a match check
+    }
+
+    /// Makes a camera the session's hero (the one filming the shot), or clears it with nil.
+    /// Takes recorded from now on use it as their shot camera.
+    func setHeroCamera(_ id: String?) {
+        session.heroCameraID = id
+        SessionStore.save(session)
+        if let id, let cam = cameras.first(where: { $0.id == id }) {
+            notify(.success, "\(cam.name) is the hero camera",
+                   "New takes send its movement and lens to Unreal. Other cameras are witnesses.")
+        }
+    }
+
+    func setShotPlate(_ on: Bool) {
+        guard var info = selectedTakeInfo else { return }
+        info.shotPlate = on
+        save(info)
+    }
+
     /// Reads a take's recordings (best available per camera, plus final-pass hands) and
     /// processes them. Safe off the main actor; used by Takes and the Library.
     nonisolated static func load(folder: URL, info: TakeInfo, calibrations: [String: DeviceCalibration],
@@ -610,7 +660,8 @@ final class AppModel {
             guard let url = bestJoints(in: folder, device: d), let frames = try? JointsFile.read(url) else { continue }
             let stem = d.cameraName.replacingOccurrences(of: " ", with: "")
             let cal = calibrations[d.deviceID] ?? .uncalibrated(d.deviceID)
-            let trust: Float = isMacCamera(d.deviceID) ? 0.5 : 1
+            // The hero camera films the shot, so where cameras disagree the solve leans its way.
+            let trust: Float = isMacCamera(d.deviceID) ? 0.5 : (d.deviceID == info.shotCameraID ? 2 : 1)
             // A Mac camera that hasn't been placed in the room yet can't be combined with the others.
             if isMacCamera(d.deviceID), cal.markerSeenAt == nil, cal.reprojectionPX == nil, info.devices.count > 1 { continue }
             names[d.deviceID] = d.cameraName
@@ -625,8 +676,27 @@ final class AppModel {
                                          path: path, calibration: cal, keypoints: kp, trust: trust))
             }
         }
-        return TakeProcessor.process(tracks: tracks, settings: info.cleanup, rest: rest, handPoses: info.handPoses ?? [],
-                                     multiView: views, cameraNames: names)
+        var result = TakeProcessor.process(tracks: tracks, settings: info.cleanup, rest: rest, handPoses: info.handPoses ?? [],
+                                           multiView: views, cameraNames: names)
+        // The match check: the solve drawn through the hero camera against its own video.
+        if let id = info.shotCameraID, let take = result {
+            let hero = views.first { $0.deviceID == id } ?? heroView(folder: folder, info: info, id: id, calibrations: calibrations)
+            if let hero { result?.accuracy?.hero = HeroCheck.measure(take: take, camera: hero, name: names[id] ?? hero.deviceID) }
+        }
+        return result
+    }
+
+    /// The hero camera's lens, path and 2D points, when it wasn't already part of the solve
+    /// (an uncalibrated hero among several cameras is still worth checking against itself).
+    nonisolated static func heroView(folder: URL, info: TakeInfo, id: String, calibrations: [String: DeviceCalibration]) -> CameraTrack? {
+        guard !isMacCamera(id), let d = info.devices.first(where: { $0.deviceID == id }) else { return nil }
+        let stem = d.cameraName.replacingOccurrences(of: " ", with: "")
+        let cal = calibrations[id] ?? .uncalibrated(id)
+        guard let url = bestJoints(in: folder, device: d), let frames = try? JointsFile.read(url),
+              let ci = CameraInfo.read(folder.appendingPathComponent("\(stem).camera.json")),
+              let kp = try? KeypointsFile.read(folder.appendingPathComponent("\(stem).keypoints")), !kp.isEmpty else { return nil }
+        return CameraTrack(deviceID: id, lens: CameraLens(info: ci, calibration: cal), clock: d.clock,
+                           path: CameraPath(frames: frames), calibration: cal, keypoints: kp)
     }
 
     /// Mac cameras (webcams) are tracked with Vision on the Mac rather than ARKit on a phone.
@@ -948,12 +1018,24 @@ final class AppModel {
                 extras.audio = SessionStore.takeFolder(session.name, take).appendingPathComponent(file)
                 extras.audioOffset = start - p.startMacTime
             }
+            var cameraNote = ""
+            if let info, info.shotCameraID != nil {
+                if let shot = Self.shotCamera(folder: SessionStore.takeFolder(session.name, take), info: info,
+                                              calibrations: calibrations, take: p) {
+                    extras.camera = shot.camera
+                    extras.plate = shot.plate
+                    cameraNote = " with \(shot.camera.cameraName)'s camera move"
+                } else {
+                    notify(.warning, "Sent without the camera",
+                           "The chosen camera's recording doesn't cover this take, or its files haven't arrived yet.")
+                }
+            }
             let url = try UnrealInbox.send(p, assetName: assetName(for: take), session: session.name,
                                            projectPath: settings.unrealProjectPath, extras: extras)
             if let restartNote {
                 notify(.warning, "Sent \(take) — restart Unreal", restartNote)
             } else if settings.autoImport {
-                notify(.success, "Sent \(take) to Unreal",
+                notify(.success, "Sent \(take) to Unreal\(cameraNote)",
                        "It's imported while the editor is open" + (settings.retargetToMetaHuman ? " and retargeted to your MetaHuman." : "."))
             } else {
                 notify(.success, "Sent \(take) to the Unreal inbox", "In Unreal run Inbox/import_inbox.py.",

@@ -127,6 +127,41 @@ tools, so stock and purchased clips sit beside your takes:
 
 Positions carry the motion, so bone twist the joints can't show (forearm roll) isn't kept.
 
+## Shot camera (One-to-One Shot Plan, S1)
+
+Takes → inspector → Export → **Camera in Unreal** picks one of the take's phones. Send to Unreal
+then also sends `<Asset>.camera.json` (and, unless switched off, that phone's video), and the
+import adds to `LS_<Asset>`:
+
+- a **Cine Camera** keyed every frame with the phone's position and direction, in the same space
+  as the body (session calibration and floor snap applied), on a 36 mm filmback with the focal
+  length that gives the phone's exact field of view;
+- a **camera cut** to it, so the Sequence plays through the phone's framing;
+- the phone's video as a **media track** (copied to `Content/Movies/Effigy`, with a media source in
+  `<Session>/Plates`). It isn't shown behind the camera yet; assign a media texture to view it.
+
+The camera is placed with the same axis mapping the import used for the body: the importer
+compares a few solved body points from the camera file with the imported animation's bones and
+records the result under `camera` in `Inbox/import_report.json` ("matches the imported body
+within … cm"). Film in landscape for a game shot; portrait works and gives a portrait filmback.
+The lens centre is assumed to be the image centre, and one focal length is used for the take.
+
+## Hero takes (One-to-One Shot Plan, S2)
+
+- **Roles:** right-click a phone in the sidebar → **Use as the Hero Camera**. It's the camera
+  filming the shot; the others are witnesses. New takes start with the hero as their shot camera
+  (Takes → Export → Camera in Unreal changes it per take).
+- **Solve:** the shot camera counts double where cameras disagree, so the result favours what the
+  shot shows.
+- **Match check:** after the final pass, Accuracy shows how closely the solve sits on the performer
+  in the shot camera's own video: typical and worst-5% error in pixels of a 1920-wide image, frames
+  over the 8 px target, pass or fail, and a graph over the take. It's saved in `accuracy.json`
+  under `hero`. Vision's body points and Effigy's joints aren't exactly the same spots, so a
+  perfect solve still reads a few pixels.
+
+Not built yet from S2: the phone's hero viewfinder, re-anchoring to the floor marker mid-take,
+and the scene origin in the Unreal level.
+
 ## Hand poses
 
 Takes → inspector → **Hands**: add a held pose at the playhead (weapon grip, fist, open, point,

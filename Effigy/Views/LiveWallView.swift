@@ -36,6 +36,7 @@ struct LiveWallView: View {
 }
 
 struct CameraTile: View {
+    @Environment(AppModel.self) private var model
     var camera: CameraState
     var recording: Bool
     var weak: Bool
@@ -65,6 +66,11 @@ struct CameraTile: View {
                     HStack(spacing: Metrics.small) {
                         Circle().fill(color).frame(width: 8, height: 8)
                         Text(camera.name).fontWeight(.semibold)
+                        if model.session.heroCameraID == camera.id {
+                            Text("Hero").font(.caption.weight(.semibold))
+                                .padding(.horizontal, 6).padding(.vertical, 1)
+                                .background(color.opacity(0.3), in: .rect(cornerRadius: 5))
+                        }
                         Text(camera.placement).foregroundStyle(.secondary)
                     }
                     .chip()

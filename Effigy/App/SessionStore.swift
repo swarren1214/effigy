@@ -120,6 +120,9 @@ struct SessionInfo: Codable, Equatable {
     /// Camera name and colour per device ID, so a phone keeps its letter across reconnects.
     var cameras: [String: CameraAssignment] = [:]
     var notes = ""
+    /// The camera that films the shot (device ID); every other camera is a witness. New takes
+    /// start with it as their shot camera.
+    var heroCameraID: String?
 }
 
 struct CameraAssignment: Codable, Equatable {

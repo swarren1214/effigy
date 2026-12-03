@@ -33,13 +33,19 @@ public struct QualityReport: Codable, Sendable, Equatable {
 
 public enum Cleanup {
 
-    /// Moves the whole take so the planted feet sit at height 0.
-    public static func floorSnap(_ poses: [Pose]) -> [Pose] {
+    /// How far up (metres) `floorSnap` moves a take. Anything else placed in the take's space,
+    /// such as a recorded camera, has to move by the same amount.
+    public static func floorOffset(_ poses: [Pose]) -> Float {
         let samples = poses.flatMap { p -> [Float] in
             [p[.leftToes].y, p[.rightToes].y, p[.leftFoot].y - 0.08, p[.rightFoot].y - 0.08]
         }
-        guard let floor = samples.percentile(0.05) else { return poses }
-        let shift = Vec3(0, -floor, 0)
+        return samples.percentile(0.05).map { -$0 } ?? 0
+    }
+
+    /// Moves the whole take so the planted feet sit at height 0.
+    public static func floorSnap(_ poses: [Pose]) -> [Pose] {
+        let shift = Vec3(0, floorOffset(poses), 0)
+        guard shift.y != 0 else { return poses }
         return poses.map { p in
             var q = p
             q.positions = p.positions.map { $0 + shift }

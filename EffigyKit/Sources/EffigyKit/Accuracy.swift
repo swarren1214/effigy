@@ -22,6 +22,9 @@ public struct AccuracyReport: Codable, Sendable, Equatable {
     public var markerTouchCM: Float?
     /// Comparison with an imported reference capture, when there is one.
     public var reference: ReferenceComparison?
+    /// How closely the solve sits on the performer in the take's hero camera, when it has one
+    /// and the final pass has run.
+    public var hero: HeroMatch?
 
     public init(method: String, cameras: Int, reprojectionPX: Float?, cameraPX: [String: Float], jointPX: [String: Float],
                 boneSteadinessCM: Float, footSlideCMPerSecond: Float, measuredShare: Float, markerTouchCM: Float?,

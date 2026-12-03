@@ -299,6 +299,7 @@ struct TakeInspector: View {
                 accuracySection(info)
                 Section("Export") {
                     LabeledContent("Asset name", value: model.assetName(for: info.name))
+                    shotCameraRows(info)
                     if let sent = info.exportedAs {
                         StatusLine(kind: .success, text: "Sent to Unreal as \(sent)")
                     }
@@ -327,6 +328,28 @@ struct TakeInspector: View {
         }
     }
 
+    /// Which camera's movement and lens go to Unreal as a Cine Camera with this take.
+    @ViewBuilder private func shotCameraRows(_ info: TakeInfo) -> some View {
+        let choices = AppModel.shotCameraChoices(folder: SessionStore.takeFolder(model.session.name, info.name), info: info)
+        if choices.isEmpty {
+            Text("No camera to send: this take has no phone recording with lens data yet.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            Picker("Camera in Unreal", selection: Binding(get: { info.shotCameraID ?? "" },
+                                                          set: { model.setShotCamera($0.isEmpty ? nil : $0) })) {
+                Text("None").tag("")
+                ForEach(choices, id: \.deviceID) { d in Text(d.cameraName).tag(d.deviceID) }
+            }
+            .help("Rebuilds this camera in the take's Level Sequence: its movement, framing and lens, exactly as filmed.")
+            if info.shotCameraID != nil {
+                Toggle("Send its video as a reference", isOn: Binding(get: { info.shotPlate != false },
+                                                                      set: { model.setShotPlate($0) }))
+                Text("The Level Sequence gets a Cine Camera that moves and frames as this camera did. Film in landscape for a game shot.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
     @ViewBuilder private func accuracySection(_ info: TakeInfo) -> some View {
         Section {
             if let acc = model.accuracy {
@@ -346,6 +369,7 @@ struct TakeInspector: View {
                 if let touch = acc.markerTouchCM {
                     qualityRow("Marker-touch test", String(format: "%.1f cm", touch), warn: touch > AccuracyReport.Target.markerTouchCM)
                 }
+                heroRows(acc, info)
                 if let ref = acc.reference {
                     qualityRow("vs \(ref.source)", String(format: "%.1f cm", ref.meanErrorCM), warn: ref.meanErrorCM > AccuracyReport.Target.referenceCM)
                 }
@@ -366,6 +390,29 @@ struct TakeInspector: View {
         } footer: {
             Text("Targets: under 4 px, bones steady within 0.5 cm, feet slide under 1 cm/s. For the marker-touch test, touch the floor marker's centre during the take. Refining uses you as the calibration target and places any Mac camera that isn't calibrated yet.")
                 .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// The match check for the take's shot camera: numbers, pass or fail, and error over time.
+    @ViewBuilder private func heroRows(_ acc: AccuracyReport, _ info: TakeInfo) -> some View {
+        if let hero = acc.hero, hero.measuredFrames > 0 {
+            LabeledContent("Shot match · \(hero.cameraName)") {
+                Label(hero.pass ? "Passed" : "Off target", systemImage: hero.pass ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(hero.pass ? Color.green : Color.orange)
+            }
+            qualityRow("   Typical", String(format: "%.1f px", hero.medianPX), warn: hero.medianPX > HeroMatch.targetPX)
+            qualityRow("   Worst 5%", String(format: "%.1f px", hero.worstPX), warn: hero.worstPX > HeroMatch.targetPX * 2.5)
+            LabeledContent("   Over target", value: "\(hero.framesOver) of \(hero.measuredFrames) frames")
+            MatchGraph(values: hero.perFrame, target: HeroMatch.targetPX, playhead: model.playhead)
+                .frame(height: 44)
+                .accessibilityLabel("Match error over the take, typically \(Int(hero.medianPX.rounded())) pixels")
+            if hero.coverage < 0.6 {
+                StatusLine(kind: .info, text: "The performer could be checked in only \(Int(hero.coverage * 100))% of this camera's frames.")
+            }
+        } else if info.shotCameraID != nil {
+            StatusLine(kind: .info, text: info.finalPassDone == true
+                       ? "The shot camera's video had no body to check the match against."
+                       : "Run the final pass to check how closely the character matches the shot camera's video.")
         }
     }
 
@@ -460,5 +507,41 @@ struct HandPoseRow: View {
             r[keyPath: key] = v
             model.updateHandPose(r)
         })
+    }
+}
+
+/// Match error per frame as a small line graph, with the target as a dashed line and the
+/// playhead marked. Frames that couldn't be measured (negative) break the line.
+struct MatchGraph: View {
+    var values: [Float]
+    var target: Float
+    var playhead: Int
+
+    var body: some View {
+        Canvas { context, size in
+            guard values.count > 1 else { return }
+            let top = max(target * 2, (values.max() ?? 0) * 1.1)
+            func point(_ i: Int, _ v: Float) -> CGPoint {
+                CGPoint(x: CGFloat(i) / CGFloat(values.count - 1) * size.width,
+                        y: size.height - CGFloat(min(v, top) / top) * size.height)
+            }
+            var limit = Path()
+            limit.move(to: point(0, target))
+            limit.addLine(to: point(values.count - 1, target))
+            context.stroke(limit, with: .color(.orange), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+            var line = Path()
+            var drawing = false
+            for (i, v) in values.enumerated() {
+                if v < 0 { drawing = false; continue }
+                if drawing { line.addLine(to: point(i, v)) } else { line.move(to: point(i, v)); drawing = true }
+            }
+            context.stroke(line, with: .color(.cyan), lineWidth: 1.5)
+            let x = CGFloat(min(max(playhead, 0), values.count - 1)) / CGFloat(values.count - 1) * size.width
+            var mark = Path()
+            mark.move(to: CGPoint(x: x, y: 0))
+            mark.addLine(to: CGPoint(x: x, y: size.height))
+            context.stroke(mark, with: .color(.primary), lineWidth: 1)
+        }
+        .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 6))
     }
 }

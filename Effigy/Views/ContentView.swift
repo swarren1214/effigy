@@ -146,7 +146,7 @@ struct SidebarView: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(cam.name).fontWeight(.semibold)
                                 .foregroundStyle(cam.connected ? .primary : .secondary)
-                            Text(cam.connected ? "\(cam.placement) · \(cam.isMac ? "Mac camera" : cam.isPad ? "iPad" : "iPhone")"
+                            Text(cam.connected ? "\(model.session.heroCameraID == cam.id ? "Hero · " : "")\(cam.placement) · \(cam.isMac ? "Mac camera" : cam.isPad ? "iPad" : "iPhone")"
                                  : "Disconnected — open Effigy Camera")
                                 .font(.caption).foregroundStyle(cam.connected ? Color.secondary : Color.orange)
                         }
@@ -166,6 +166,13 @@ struct SidebarView: View {
                         Menu("Placement") {
                             ForEach(["Front", "Left", "Back", "Right", "Face"], id: \.self) { p in
                                 Button(p) { model.setPlacement(cam.id, p) }
+                            }
+                        }
+                        if !cam.isMac {
+                            if model.session.heroCameraID == cam.id {
+                                Button("Use as a Witness Camera") { model.setHeroCamera(nil) }
+                            } else {
+                                Button("Use as the Hero Camera") { model.setHeroCamera(cam.id) }
                             }
                         }
                         Divider()
