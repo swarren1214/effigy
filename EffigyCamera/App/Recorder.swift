@@ -14,6 +14,10 @@ final class Recorder {
     private let adaptor: AVAssetWriterInputPixelBufferAdaptor
     private let joints: JointsFileWriter
     private let cameraInfoURL: URL
+    private let depthURL: URL
+    private var depth: DepthFileWriter?
+    /// Set before the first frame: this recording is from the selfie camera, tracked by Vision.
+    var selfie = false
     private var started = false
     private(set) var finished = false
 
@@ -46,6 +50,7 @@ final class Recorder {
         if writer.canAdd(audioInput) { writer.add(audioInput) }
         joints = try JointsFileWriter(url: folder.appendingPathComponent("\(prefix).joints"))
         cameraInfoURL = folder.appendingPathComponent("\(prefix).camera.json")
+        depthURL = folder.appendingPathComponent("\(prefix).depth")
     }
 
     func appendVideo(_ buffer: CVPixelBuffer, time: TimeInterval, intrinsics: simd_float3x3, orientation: String) {
@@ -56,8 +61,12 @@ final class Recorder {
             writer.startSession(atSourceTime: pts)
             started = true
             // Lets the Mac draw the skeleton exactly over this video.
-            let info = CameraInfo(intrinsics: intrinsics, width: CVPixelBufferGetWidth(buffer),
+            var info = CameraInfo(intrinsics: intrinsics, width: CVPixelBufferGetWidth(buffer),
                                   height: CVPixelBufferGetHeight(buffer), videoStart: time, orientation: orientation)
+            if selfie {
+                info.tracker = "vision"
+                info.front = true
+            }
             try? info.write(to: cameraInfoURL)
         }
         if videoInput.isReadyForMoreMediaData { adaptor.append(buffer, withPresentationTime: pts) }
@@ -66,6 +75,13 @@ final class Recorder {
     func appendAudio(_ sample: CMSampleBuffer) {
         guard started, !finished, audioInput.isReadyForMoreMediaData else { return }
         audioInput.append(sample)
+    }
+
+    /// A depth sensor reading (selfie camera), saved small so the Mac can check how useful it was.
+    func appendDepth(_ data: AVDepthData, time: TimeInterval, videoLens: CameraLens) {
+        guard started, !finished, let grid = SelfieTracker.grid(data, videoLens: videoLens) else { return }
+        if depth == nil { depth = try? DepthFileWriter(url: depthURL, lens: grid.lens) }
+        depth?.append(time: time, millimetres: grid.millimetres)
     }
 
     func appendFrame(_ frame: SkeletonFrame) {
@@ -78,6 +94,7 @@ final class Recorder {
         guard !finished else { return }
         finished = true
         joints.close()
+        depth?.close()
         let done = { [folder, take] in
             let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])) ?? []
             completion(files.map { url in

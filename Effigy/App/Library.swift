@@ -296,6 +296,9 @@ extension AppModel {
                     extras.camera = shot.camera
                     extras.plate = shot.plate
                 }
+                if retarget != "none", AppModel.retargetMode(entry.take, withCamera: extras.camera != nil) == .positions {
+                    extras.contacts = ContactGoals.build(take: processed, mode: .positions)
+                }
             }
             let url = try UnrealInbox.send(processed, assetName: names[item.id]!, session: item.group, projectPath: project, extras: extras)
             return url.lastPathComponent

@@ -287,6 +287,10 @@ struct TakeInspector: View {
                         LabeledContent("Live Link Face", value: "\(slate), take \(info.faceTake ?? 1)")
                     }
                 }
+                if model.gemxInstalled || info.gemx != nil {
+                    gemxSection(info)
+                }
+                ForEach(model.depthReports, id: \.cameraName) { depthSection($0) }
                 Section("Quality") {
                     if let q = info.quality {
                         qualityRow("Bone stretch before solve", String(format: "%.1f cm", q.boneStretchCM), warn: q.boneStretchCM > 4)
@@ -300,6 +304,15 @@ struct TakeInspector: View {
                 Section("Export") {
                     LabeledContent("Asset name", value: model.assetName(for: info.name))
                     shotCameraRows(info)
+                    if model.settings.retargetToMetaHuman {
+                        Picker("On the MetaHuman", selection: Binding(
+                            get: { AppModel.retargetMode(info, withCamera: info.shotCameraID != nil) },
+                            set: { model.setRetargetMode($0) })) {
+                            Text("Match positions").tag(ContactGoals.Mode.positions)
+                            Text("Match the pose").tag(ContactGoals.Mode.pose)
+                        }
+                        .help("Positions: hips and feet stay over yours on the ground, so the shot frames the same. Pose: the plain retarget, where travel scales with the character.")
+                    }
                     if let sent = info.exportedAs {
                         StatusLine(kind: .success, text: "Sent to Unreal as \(sent)")
                     }
@@ -389,6 +402,62 @@ struct TakeInspector: View {
             Text("Accuracy")
         } footer: {
             Text("Targets: under 4 px, bones steady within 0.5 cm, feet slide under 1 cm/s. For the marker-touch test, touch the floor marker's centre during the take. Refining uses you as the calibration target and places any Mac camera that isn't calibrated yet.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// How much the selfie camera's depth sensor saw of the performer.
+    private func depthSection(_ r: DepthReport) -> some View {
+        Section {
+            LabeledContent("Body joints it could measure") {
+                Text("\(Int((r.coverage * 100).rounded()))%").monospacedDigit()
+                    .foregroundStyle(r.coverage >= 0.8 ? Color.green : r.coverage >= 0.3 ? Color.orange : Color.red)
+            }
+            if let d = r.bodyDistance { LabeledContent("Performer's distance", value: String(format: "%.1f m", d)) }
+            if let reach = r.reach { LabeledContent("Sensor's reach here", value: String(format: "%.1f m", reach)) }
+            LabeledContent("Picture with a reading", value: "\(Int((r.filled * 100).rounded()))%")
+            if let gap = r.disagreementCM {
+                LabeledContent("Gap to the tracked body", value: String(format: "%.0f cm", gap))
+            }
+            if r.jointsChecked == 0 {
+                StatusLine(kind: .info, text: "No tracked body lined up with the depth readings, so there was nothing to compare.")
+            }
+        } header: {
+            Text("Depth sensor · \(r.cameraName)")
+        } footer: {
+            Text("\(r.depthFrames) depth readings from the selfie camera. This only measures the sensor; the solve doesn't use depth yet.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// GEM-X: a second reading of the shot camera's video, and how its shot match compares.
+    private func gemxSection(_ info: TakeInfo) -> some View {
+        Section {
+            if let p = model.gemxProgress[info.name] {
+                ProgressView(model.gemxStage[info.name] ?? "Reading the body with GEM-X…", value: p)
+            } else {
+                if let g = info.gemx {
+                    Toggle("Solve from GEM-X's reading", isOn: Binding(get: { g.use }, set: { model.setUseGemX($0) }))
+                    LabeledContent("Read", value: "\(g.frames) frames in \(Int(g.seconds.rounded())) s · \(info.devices.first { $0.deviceID == g.cameraID }?.cameraName ?? "camera")")
+                    if let before = g.matchBeforePX {
+                        LabeledContent("Shot match without it", value: String(format: "%.1f px typical", before))
+                    }
+                    if g.use, let now = model.accuracy?.hero, now.measuredFrames > 0, !model.processing {
+                        LabeledContent("Shot match with it") {
+                            Text(String(format: "%.1f px typical", now.medianPX)).monospacedDigit()
+                                .foregroundStyle(g.matchBeforePX.map { now.medianPX < $0 ? Color.green : Color.orange } ?? Color.primary)
+                        }
+                    }
+                } else {
+                    Text("Reads the body again from the shot camera's video with NVIDIA GEM-X, then solves the take from that. Run the final pass first so the shot match can be compared.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Button(info.gemx == nil ? "Run GEM-X" : "Run GEM-X Again") { model.runGemXPass(info.name) }
+            }
+        } header: {
+            Text("GEM-X · experimental")
+        } footer: {
+            Text("Takes a few minutes and uses this Mac's GPU. Hands still come from the final pass.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

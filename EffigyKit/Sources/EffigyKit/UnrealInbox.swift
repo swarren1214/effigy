@@ -34,6 +34,9 @@ public enum UnrealInbox {
         /// video to use as a reference plate.
         public var camera: ShotCamera?
         public var plate: URL?
+        /// Where the performer's hips, feet and hands were, so the retargeted character can be
+        /// held over them (framing-safe retarget).
+        public var contacts: ContactGoals?
 
         public init(audio: URL? = nil, audioOffset: Double = 0, faceSlate: String? = nil, faceTake: Int? = nil,
                     wallClockStart: Date? = nil, retargetTo: String = "") {
@@ -68,6 +71,10 @@ public enum UnrealInbox {
             if let plate = extras.plate, FileManager.default.fileExists(atPath: plate.path) {
                 companions["plate"] = ("\(assetName).\(plate.pathExtension.isEmpty ? "mov" : plate.pathExtension)", .file(plate))
             }
+        }
+        if let contacts = extras.contacts {
+            companions["contacts"] = ("\(assetName).contacts.json", .data(try contacts.encoded()))
+            options["contactGoals"] = contacts.mode.rawValue
         }
         return try UnrealDrop.deliver(projectPath: projectPath, tool: "Effigy", group: session, kind: .animation,
                                       destination: destination(session: session),

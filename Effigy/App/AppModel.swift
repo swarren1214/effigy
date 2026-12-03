@@ -97,6 +97,11 @@ final class AppModel {
 
     // Phase 4: final pass per take (0…1 while running)
     var finalPassProgress: [String: Double] = [:]
+    /// 0…1 and the current step while GEM-X reads a take.
+    var gemxProgress: [String: Double] = [:]
+    var gemxStage: [String: String] = [:]
+    /// The selected take's depth sensor check, one per camera that saved depth.
+    var depthReports: [DepthReport] = []
 
     let calibration = CalibrationController()
     /// Updates from GitHub Releases (Updater.swift).
@@ -412,8 +417,32 @@ final class AppModel {
         case .deviceError(let id, let text):
             let name = cameras.first { $0.id == id }?.name ?? "A camera"
             notify(.error, "\(name) reported a problem", text)
+        case .recordRequest(let id, let start):
+            recordRequest(from: id, start: start)
         case .skeleton, .preview:
             break
+        }
+    }
+
+    /// A camera's record button. The Mac starts or stops the take for every camera, exactly as
+    /// its own Record button does, and tells the asking camera when it can't.
+    private func recordRequest(from id: String, start: Bool) {
+        let name = cameras.first { $0.id == id }?.name ?? "A camera"
+        if start {
+            if let current = recordingTake {
+                hub.send(.recordRefused(reason: "The Mac is already recording \(current)."), to: id)
+                return
+            }
+            startRecording(startedBy: name)
+            if recordingTake == nil {
+                hub.send(.recordRefused(reason: "The Mac couldn't start recording. Check Effigy on the Mac."), to: id)
+            }
+        } else {
+            guard recordingTake != nil else {
+                hub.send(.recordRefused(reason: "The Mac isn't recording."), to: id)
+                return
+            }
+            stopRecording()
         }
     }
 
@@ -482,7 +511,8 @@ final class AppModel {
         if recordingTake == nil { startRecording() } else { stopRecording() }
     }
 
-    func startRecording() {
+    /// `startedBy` names the camera whose record button started the take, when one did.
+    func startRecording(startedBy: String? = nil) {
         let cams = connectedCameras
         guard !cams.isEmpty else {
             notify(.warning, "No cameras connected", "Connect at least one camera before recording.", action: .addPhone)
@@ -522,9 +552,10 @@ final class AppModel {
         if calibrations.isEmpty && cams.count > 1 { notes.append("Cameras aren't calibrated, so they can't be combined well.") }
         if settings.audioEnabled && !audio.running { notes.append("The dialogue mic isn't running.") }
         if notes.isEmpty {
-            notify(.info, "Recording \(name)", "\(cams.count) camera\(cams.count == 1 ? "" : "s")" + (info.audioFile != nil ? " and dialogue." : "."))
+            notify(.info, "Recording \(name)", (startedBy.map { "Started from \($0). " } ?? "")
+                   + "\(cams.count) camera\(cams.count == 1 ? "" : "s")" + (info.audioFile != nil ? " and dialogue." : "."))
         } else {
-            notify(.warning, "Recording \(name)", notes.joined(separator: " "), action: .openSettings)
+            notify(.warning, "Recording \(name)", (startedBy.map { "Started from \($0). " } ?? "") + notes.joined(separator: " "), action: .openSettings)
         }
     }
 
@@ -590,10 +621,12 @@ final class AppModel {
 
     /// The best recording of one device in a take: the final-pass file, then the phone's own
     /// file, then what the Mac recorded live.
-    nonisolated static func bestJoints(in folder: URL, device: TakeDevice) -> URL? {
+    /// With `gemx` switched on for this device, GEM-X's reading of its video comes first.
+    nonisolated static func bestJoints(in folder: URL, device: TakeDevice, gemx: GemXReport? = nil) -> URL? {
         let stem = device.cameraName.replacingOccurrences(of: " ", with: "")
         let fm = FileManager.default
-        for name in ["\(stem).final.joints", "\(stem).joints"] + device.files {
+        let first = gemx?.use == true && gemx?.cameraID == device.deviceID ? ["\(stem).gemx.joints"] : []
+        for name in first + ["\(stem).final.joints", "\(stem).joints"] + device.files {
             let url = folder.appendingPathComponent(name)
             if fm.fileExists(atPath: url.path) { return url }
         }
@@ -643,6 +676,98 @@ final class AppModel {
         }
     }
 
+    // MARK: GEM-X (One-to-One Shot Plan, S3)
+
+    var gemxInstalled: Bool { GemXPass.isInstalled(settings.gemxFolder) }
+
+    /// Reads the shot camera's video again with GEM-X, then solves the take from that reading
+    /// so its shot match can be compared with the one from the phone's own tracking.
+    func runGemXPass(_ take: String) {
+        guard gemxProgress[take] == nil else { return }
+        let folder = SessionStore.takeFolder(session.name, take)
+        guard let info = SessionStore.read(TakeInfo.self, folder.appendingPathComponent("take.json")) else {
+            notify(.error, "Couldn't find \(take)", "Its take.json is missing from the session folder.")
+            return
+        }
+        guard gemxInstalled else {
+            notify(.warning, "GEM-X isn't set up", "Effigy looks for it in \(settings.gemxFolder). Change the folder in Settings.", action: .openSettings)
+            return
+        }
+        let fm = FileManager.default
+        func files(_ d: TakeDevice) -> (video: URL, joints: URL, info: CameraInfo)? {
+            let stem = d.cameraName.replacingOccurrences(of: " ", with: "")
+            let video = folder.appendingPathComponent("\(stem).mov"), joints = folder.appendingPathComponent("\(stem).joints")
+            guard !Self.isMacCamera(d.deviceID), fm.fileExists(atPath: video.path), fm.fileExists(atPath: joints.path),
+                  let ci = CameraInfo.read(folder.appendingPathComponent("\(stem).camera.json")) else { return nil }
+            return (video, joints, ci)
+        }
+        // The shot camera when the take has one; otherwise the first phone whose video is here.
+        let ordered = info.devices.filter { $0.deviceID == info.shotCameraID } + info.devices.filter { $0.deviceID != info.shotCameraID }
+        guard let device = ordered.first(where: { files($0) != nil }), let f = files(device) else {
+            notify(.warning, "Nothing for GEM-X to read in \(take)",
+                   "It needs a phone's full video, which arrives after the take. Mac cameras aren't supported yet.")
+            return
+        }
+        let before = info.gemx?.use == true ? nil : AccuracyReport.read(folder.appendingPathComponent("accuracy.json"))?.hero
+        let stem = device.cameraName.replacingOccurrences(of: " ", with: "")
+        gemxProgress[take] = 0
+        gemxStage[take] = "Starting GEM-X"
+        let gemxFolder = settings.gemxFolder
+        Task { [weak self] in
+            do {
+                let r = try await GemXPass.run(video: f.video, joints: f.joints, info: f.info,
+                                               output: folder.appendingPathComponent("\(stem).gemx.joints"), folder: gemxFolder) { p, stage in
+                    Task { @MainActor in
+                        guard self?.gemxProgress[take] != nil else { return }
+                        self?.gemxProgress[take] = p
+                        if !stage.isEmpty { self?.gemxStage[take] = stage }
+                    }
+                }
+                await MainActor.run {
+                    guard let self else { return }
+                    self.gemxProgress[take] = nil
+                    self.gemxStage[take] = nil
+                    var updated = SessionStore.read(TakeInfo.self, folder.appendingPathComponent("take.json")) ?? info
+                    let earlier = updated.gemx
+                    updated.gemx = GemXReport(cameraID: device.deviceID, frames: r.frames, seconds: r.seconds, use: true,
+                                              matchBeforePX: before.map(\.medianPX) ?? earlier?.matchBeforePX,
+                                              worstBeforePX: before.map(\.worstPX) ?? earlier?.worstBeforePX)
+                    self.save(updated)
+                    self.notify(.success, "GEM-X read \(take)",
+                                "\(r.frames) frames from \(device.cameraName) in \(Int(r.seconds.rounded())) s. Solving the take from it now.",
+                                action: .openTake(take))
+                    self.process(take)
+                }
+            } catch {
+                await MainActor.run {
+                    self?.gemxProgress[take] = nil
+                    self?.gemxStage[take] = nil
+                    self?.notify(.error, "GEM-X couldn't read \(take)", error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    /// Switches the selected take between GEM-X's reading and the phone's own tracking.
+    func setUseGemX(_ on: Bool) {
+        guard var info = selectedTakeInfo, info.gemx != nil, info.gemx?.use != on else { return }
+        info.gemx?.use = on
+        save(info)
+        process(info.name)
+    }
+
+    /// How the MetaHuman follows the performer for a take: the take's own choice, or positions
+    /// when a camera goes with it (the shot was framed on the performer) and the pose otherwise.
+    nonisolated static func retargetMode(_ info: TakeInfo?, withCamera: Bool) -> ContactGoals.Mode {
+        info?.retargetMode.flatMap(ContactGoals.Mode.init(rawValue:)) ?? (withCamera ? .positions : .pose)
+    }
+
+    func setRetargetMode(_ mode: ContactGoals.Mode) {
+        guard var info = selectedTakeInfo else { return }
+        info.retargetMode = mode.rawValue
+        save(info)
+    }
+
     func setShotPlate(_ on: Bool) {
         guard var info = selectedTakeInfo else { return }
         info.shotPlate = on
@@ -657,11 +782,18 @@ final class AppModel {
         var views: [CameraTrack] = []
         var names: [String: String] = [:]
         for d in info.devices {
-            guard let url = bestJoints(in: folder, device: d), let frames = try? JointsFile.read(url) else { continue }
+            guard let url = bestJoints(in: folder, device: d, gemx: info.gemx), let frames = try? JointsFile.read(url) else { continue }
             let stem = d.cameraName.replacingOccurrences(of: " ", with: "")
+            // GEM-X reads the body 30 times a second; the camera's own movement stays at full rate.
+            let cameraFrames = url.lastPathComponent.hasSuffix(".gemx.joints")
+                ? (bestJoints(in: folder, device: d).flatMap { try? JointsFile.read($0) } ?? frames) : frames
             let cal = calibrations[d.deviceID] ?? .uncalibrated(d.deviceID)
             // The hero camera films the shot, so where cameras disagree the solve leans its way.
-            let trust: Float = isMacCamera(d.deviceID) ? 0.5 : (d.deviceID == info.shotCameraID ? 2 : 1)
+            // A selfie camera tracks with Vision, like a Mac camera: rougher than ARKit, unless
+            // GEM-X has read its video since.
+            let info0 = CameraInfo.read(folder.appendingPathComponent("\(stem).camera.json"))
+            let rough = isMacCamera(d.deviceID) || (info0?.tracker == "vision" && !url.lastPathComponent.hasSuffix(".gemx.joints"))
+            let trust: Float = d.deviceID == info.shotCameraID && !isMacCamera(d.deviceID) ? 2 : (rough ? 0.5 : 1)
             // A Mac camera that hasn't been placed in the room yet can't be combined with the others.
             if isMacCamera(d.deviceID), cal.markerSeenAt == nil, cal.reprojectionPX == nil, info.devices.count > 1 { continue }
             names[d.deviceID] = d.cameraName
@@ -671,7 +803,7 @@ final class AppModel {
             if let ci = CameraInfo.read(folder.appendingPathComponent("\(stem).camera.json")),
                let kp = try? KeypointsFile.read(folder.appendingPathComponent("\(stem).keypoints")), !kp.isEmpty,
                cal.markerSeenAt != nil || cal.reprojectionPX != nil || info.devices.count == 1 {
-                let path = isMacCamera(d.deviceID) ? CameraPath.fixed : CameraPath(frames: frames)
+                let path = isMacCamera(d.deviceID) ? CameraPath.fixed : CameraPath(frames: cameraFrames)
                 views.append(CameraTrack(deviceID: d.deviceID, lens: CameraLens(info: ci, calibration: cal), clock: d.clock,
                                          path: path, calibration: cal, keypoints: kp, trust: trust))
             }
@@ -684,6 +816,16 @@ final class AppModel {
             if let hero { result?.accuracy?.hero = HeroCheck.measure(take: take, camera: hero, name: names[id] ?? hero.deviceID) }
         }
         return result
+    }
+
+    /// What each camera's depth sensor saw of the performer in a take (selfie cameras save one).
+    nonisolated static func depthReports(folder: URL, info: TakeInfo) -> [DepthReport] {
+        info.devices.compactMap { d in
+            let stem = d.cameraName.replacingOccurrences(of: " ", with: "")
+            guard let file = try? DepthFile.read(folder.appendingPathComponent("\(stem).depth")), !file.frames.isEmpty,
+                  let url = bestJoints(in: folder, device: d, gemx: info.gemx), let track = try? JointsFile.read(url) else { return nil }
+            return DepthCheck.measure(name: d.cameraName, lens: file.lens, depth: file.frames, track: track)
+        }
     }
 
     /// The hero camera's lens, path and 2D points, when it wasn't already part of the solve
@@ -793,6 +935,7 @@ final class AppModel {
         selectedTake = take
         processed = nil
         playhead = 0
+        depthReports = []
         accuracy = take.flatMap { AccuracyReport.read(SessionStore.takeFolder(session.name, $0).appendingPathComponent("accuracy.json")) }
         if let take { process(take) }
     }
@@ -968,13 +1111,15 @@ final class AppModel {
                 await MainActor.run { self?.processing = false }
                 return
             }
-            let result: ProcessedTake? = await Task.detached(priority: .userInitiated) {
-                AppModel.load(folder: folder, info: info, calibrations: cals, rest: rest)
+            let (result, depth): (ProcessedTake?, [DepthReport]) = await Task.detached(priority: .userInitiated) {
+                (AppModel.load(folder: folder, info: info, calibrations: cals, rest: rest),
+                 AppModel.depthReports(folder: folder, info: info))
             }.value
             if Task.isCancelled { return }
             await MainActor.run {
                 guard let self else { return }
                 self.processing = false
+                if self.selectedTake == take { self.depthReports = depth }
                 var updated = info
                 if let result {
                     updated.status = .ready
@@ -1029,6 +1174,9 @@ final class AppModel {
                     notify(.warning, "Sent without the camera",
                            "The chosen camera's recording doesn't cover this take, or its files haven't arrived yet.")
                 }
+            }
+            if settings.retargetToMetaHuman, Self.retargetMode(info, withCamera: extras.camera != nil) == .positions {
+                extras.contacts = ContactGoals.build(take: p, mode: .positions)
             }
             let url = try UnrealInbox.send(p, assetName: assetName(for: take), session: session.name,
                                            projectPath: settings.unrealProjectPath, extras: extras)

@@ -89,6 +89,8 @@ final class DeviceHub: @unchecked Sendable {
         case listenerFailed(String)
         /// A problem the device reported (e.g. it couldn't start recording).
         case deviceError(String, String)
+        /// The record button was pressed on a camera.
+        case recordRequest(String, start: Bool)
     }
 
     let macID: String
@@ -225,6 +227,8 @@ final class DeviceHub: @unchecked Sendable {
             onEvent?(.fileReceived(link.id, take: take, file: file))
         case .error(let text):
             onEvent?(.deviceError(link.id, text))
+        case .requestRecording(let start):
+            onEvent?(.recordRequest(link.id, start: start))
         default:
             break
         }

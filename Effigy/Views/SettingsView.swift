@@ -32,6 +32,15 @@ struct SettingsView: View {
                 Text("Uses each camera's full video and Apple's Vision body pose to fill joints ARKit lost. Takes a minute or two per take.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section {
+                TextField("GEM-X folder", text: $model.settings.gemxFolder)
+                LabeledContent("Status", value: model.gemxInstalled ? "Ready" : "Not found in that folder")
+            } header: {
+                Text("GEM-X · experimental")
+            } footer: {
+                Text("NVIDIA GEM-X reads the body again from the shot camera's video. When it's set up here, takes get a Run GEM-X button.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Files") {
                 LabeledContent("Sessions", value: SessionStore.root.path)
                 Button("Show in Finder") { NSWorkspace.shared.open(SessionStore.root) }

@@ -48,6 +48,9 @@ struct AppSettings: Codable, Equatable {
     /// Check GitHub for new versions and download them in the background.
     var autoUpdate = true
 
+    /// Where NVIDIA GEM-X is checked out on this Mac (experimental second reading of the shot camera).
+    var gemxFolder = "~/Developer/gem-x"
+
     var retargetSpec: String { retargetToMetaHuman ? metaHumanTarget.trimmingCharacters(in: .whitespaces) : "none" }
 
     init() {}
@@ -82,6 +85,7 @@ struct AppSettings: Codable, Equatable {
         previewCharacterPath = v(.previewCharacterPath, d.previewCharacterPath)
         macCameraIDs = v(.macCameraIDs, d.macCameraIDs)
         autoUpdate = v(.autoUpdate, d.autoUpdate)
+        gemxFolder = v(.gemxFolder, d.gemxFolder)
     }
 
     static var folder: URL {

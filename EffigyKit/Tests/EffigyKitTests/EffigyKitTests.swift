@@ -157,6 +157,16 @@ func angle(_ q: simd_quatf) -> Float { abs(q.normalized.angle).truncatingRemaind
         if case .startTake(let t) = try JSONDecoder().decode(ControlMessage.self, from: d) { #expect(t == "SwordSlash_01") } else { Issue.record("wrong case") }
     }
 
+    /// A camera's record button asks the Mac; the Mac can refuse with a reason.
+    @Test func recordRequestMessagesEncode() throws {
+        let ask = try JSONEncoder().encode(ControlMessage.requestRecording(start: true))
+        if case .requestRecording(let start) = try JSONDecoder().decode(ControlMessage.self, from: ask) { #expect(start) } else { Issue.record("wrong case") }
+        let no = try JSONEncoder().encode(ControlMessage.recordRefused(reason: "busy"))
+        if case .recordRefused(let why) = try JSONDecoder().decode(ControlMessage.self, from: no) { #expect(why == "busy") } else { Issue.record("wrong case") }
+        // An app from before this message existed drops it instead of failing the connection.
+        #expect((try? JSONDecoder().decode(ControlMessage.self, from: Data(#"{"notAMessageYet":{}}"#.utf8))) == nil)
+    }
+
     @Test func cipherRoundTripAndTamper() throws {
         let k1 = SymmetricKeyFactory.make(), k2 = SymmetricKeyFactory.make()
         var a = SessionCipher(sendKey: k1, receiveKey: k2)

@@ -27,6 +27,25 @@ public struct TakeDevice: Codable, Sendable, Equatable {
     }
 }
 
+/// A take's GEM-X reading (One-to-One Shot Plan, S3): one camera's video read again by NVIDIA
+/// GEM-X and saved as `<Cam>.gemx.joints`.
+public struct GemXReport: Codable, Sendable, Equatable {
+    public var cameraID: String
+    public var frames: Int
+    /// How long GEM-X took.
+    public var seconds: Double
+    /// Solve the take from GEM-X's reading of this camera instead of the phone's own tracking.
+    public var use: Bool
+    /// The shot match (typical and worst-5% px) from just before GEM-X was first used, to compare.
+    public var matchBeforePX: Float?
+    public var worstBeforePX: Float?
+
+    public init(cameraID: String, frames: Int, seconds: Double, use: Bool, matchBeforePX: Float? = nil, worstBeforePX: Float? = nil) {
+        self.cameraID = cameraID; self.frames = frames; self.seconds = seconds; self.use = use
+        self.matchBeforePX = matchBeforePX; self.worstBeforePX = worstBeforePX
+    }
+}
+
 public enum TakeStatus: String, Codable, Sendable {
     case recording, receiving, processing, ready, failed
 }
@@ -63,6 +82,12 @@ public struct TakeInfo: Codable, Sendable, Equatable {
     public var shotCameraID: String?
     /// Send that camera's video too, as a reference plate (nil = yes).
     public var shotPlate: Bool?
+    /// How the MetaHuman follows the performer in Unreal: "positions" (hips and feet stay over
+    /// the performer's, so the shot frames the same) or "pose" (the plain retarget). Nil = positions
+    /// when a camera is sent with the take, pose otherwise.
+    public var retargetMode: String?
+    /// Set once GEM-X has read one of the take's cameras.
+    public var gemx: GemXReport?
 
     public init(name: String, createdAt: Date, macStartTime: Double, devices: [TakeDevice]) {
         self.name = name; self.createdAt = createdAt; self.macStartTime = macStartTime; self.devices = devices

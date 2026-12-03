@@ -38,13 +38,14 @@ final class CameraModel {
     private var reconnectTask: Task<Void, Never>?
     private static let lastMacKey = "lastMac"
     private static let cameraKey = "cameraOption"
-    private static let fillKey = "previewFill"
+    /// "previewFill2": the default changed to showing the whole picture, so the old choice isn't carried over.
+    private static let fillKey = "previewFill2"
 
     /// Lens / resolution / frame-rate modes body tracking supports on this device.
     let cameraOptions = BodyCapture.cameraOptions
     var cameraOptionID: String? = UserDefaults.standard.string(forKey: "cameraOption")
     /// Fill the screen (crops the edges) or fit the whole camera image (letterboxed).
-    var previewFill: Bool = UserDefaults.standard.object(forKey: "previewFill") as? Bool ?? true {
+    var previewFill: Bool = UserDefaults.standard.bool(forKey: "previewFill2") {
         didSet { UserDefaults.standard.set(previewFill, forKey: Self.fillKey) }
     }
 
@@ -63,16 +64,24 @@ final class CameraModel {
         cameraOptionID = option.id
         UserDefaults.standard.set(option.id, forKey: Self.cameraKey)
         capture.run(optionID: option.id)
-        show(.info, "Switched to \(option.title). Recalibrate on the Mac before recording.")
+        show(.info, option.front
+             ? "Selfie camera on. It tracks with Vision, so the skeleton is rougher and it can't see the floor marker."
+             : "Switched to \(option.title). Recalibrate on the Mac before recording.")
     }
     var cameraName = "Camera"
     var colorIndex = 0
     var recordingTake: String?
     var recordingStarted: Date?
+    /// Set while the Mac is being asked to start (true) or stop (false) the take from this camera.
+    var recordRequest: Bool?
+    private var recordRequestID = UUID()
     var sending: String?
     var status = DeviceStatus(battery: -1, charging: false, thermal: 0, fps: 0, bodyTracked: false,
                               trackedJoints: 0, markerSeen: false, recording: false, paused: false)
     var lastFrame: SkeletonFrame?
+    /// The selfie camera's picture is shown mirrored; the skeleton over it follows.
+    var previewMirrored = false
+    var usingSelfie: Bool { currentCameraOption?.front == true }
     var calibrating = false
     private(set) var interfaceOrientation: UIInterfaceOrientation = .portrait
 
@@ -137,6 +146,7 @@ final class CameraModel {
                     self.message = reason
                 }
                 let wasConnected: Bool = { if case .connected = self.linkState { return true }; return false }()
+                self.recordRequest = nil
                 self.linkState = .searching
                 self.sendProgress = nil
                 // An unexpected drop: keep trying the same Mac for a while.
@@ -253,6 +263,9 @@ final class CameraModel {
         case .calibrateMarker(let on):
             calibrating = on
             bridge.sendMarkers = on
+        case .recordRefused(let reason):
+            recordRequest = nil
+            show(.warning, reason)
         default:
             break
         }
@@ -265,7 +278,27 @@ final class CameraModel {
         bridge.onLatestFrame = { [weak self] frame in Task { @MainActor in self?.lastFrame = frame } }
     }
 
+    /// This camera's record button. The Mac starts and stops the take on every camera, so the
+    /// button only asks; the recording state changes when the Mac's `startTake` / `stopTake` arrives.
+    func toggleRecording() {
+        guard case .connected = linkState, recordRequest == nil else { return }
+        let start = recordingTake == nil
+        let id = UUID()
+        recordRequest = start
+        recordRequestID = id
+        link.send(.requestRecording(start: start))
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, self.recordRequestID == id, self.recordRequest != nil else { return }
+            self.recordRequest = nil
+            self.show(.warning, start
+                ? "The Mac didn't start recording. Update Effigy on the Mac, or press Record there."
+                : "The Mac didn't stop recording. Press Stop on the Mac.")
+        }
+    }
+
     private func startRecording(_ take: String) {
+        recordRequest = nil
         let name = cameraName
         guard let res = capture.session.currentFrame?.camera.imageResolution else {
             let why = "Couldn't record \(take): the camera isn't running."
@@ -276,9 +309,12 @@ final class CameraModel {
         recordingTake = take
         recordingStarted = Date()
         let bridge = self.bridge, link = self.link
+        let selfie = usingSelfie
         capture.queue.async { [weak self] in
             do {
-                bridge.recorder = try Recorder(take: take, cameraName: name, width: Int(res.width), height: Int(res.height))
+                let recorder = try Recorder(take: take, cameraName: name, width: Int(res.width), height: Int(res.height))
+                recorder.selfie = selfie
+                bridge.recorder = recorder
             } catch {
                 let why = "Couldn't save \(take) on this device: \(error.localizedDescription)"
                 link.send(.error(why))
@@ -292,6 +328,7 @@ final class CameraModel {
     }
 
     private func stopRecording() {
+        recordRequest = nil
         let link = self.link, bridge = self.bridge
         capture.queue.async {
             guard let rec = bridge.recorder else { return }
@@ -355,6 +392,7 @@ final class CameraModel {
 
     private func tick() {
         let f = lastFrame
+        previewMirrored = usingSelfie && capture.previewMirrored
         status = DeviceStatus(
             battery: UIDevice.current.batteryLevel,
             charging: UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full,
@@ -411,6 +449,7 @@ final class CaptureBridge: @unchecked Sendable {
             self?.recorder?.appendVideo(buffer, time: t, intrinsics: intrinsics, orientation: orientation)
         }
         capture.onAudio = { [weak self] sample in self?.recorder?.appendAudio(sample) }
+        capture.onDepth = { [weak self] depth, t, lens in self?.recorder?.appendDepth(depth, time: t, videoLens: lens) }
         capture.onMarker = { [weak self] m in
             guard let self, self.sendMarkers else { return }
             let now = ProcessInfo.processInfo.systemUptime

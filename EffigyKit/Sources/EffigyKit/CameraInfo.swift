@@ -16,6 +16,11 @@ public struct CameraInfo: Codable, Sendable, Equatable {
     public var videoStart: Double
     /// How the phone was held: "portrait", "portraitUpsideDown", "landscapeLeft", "landscapeRight".
     public var orientation: String
+    /// "vision" when the device tracked the body with Apple's Vision instead of ARKit (the
+    /// selfie camera); nil = ARKit.
+    public var tracker: String?
+    /// True for a front (selfie) camera.
+    public var front: Bool?
 
     public init(fx: Float, fy: Float, cx: Float, cy: Float, width: Int, height: Int, videoStart: Double, orientation: String) {
         self.fx = fx; self.fy = fy; self.cx = cx; self.cy = cy; self.width = width; self.height = height

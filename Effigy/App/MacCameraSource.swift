@@ -162,28 +162,7 @@ final class MacCameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
 
     /// Vision has no spine segments, collarbones, hand middles, toes or eyes: place them between
     /// the joints it does have (left untracked, so fusion leans on the phones for them).
-    static func fillMissing(_ p: inout Pose) {
-        func mix(_ a: TrackedJoint, _ b: TrackedJoint, _ w: Float) -> Vec3 { p[a] + (p[b] - p[a]) * w }
-        p[.spine2] = mix(.hips, .neck1, 0.15)
-        p[.spine3] = mix(.hips, .neck1, 0.3)
-        if !p.isTracked(.spine4) { p[.spine4] = mix(.hips, .neck1, 0.45) }
-        p[.spine5] = mix(.hips, .neck1, 0.6)
-        p[.spine7] = mix(.hips, .neck1, 0.85)
-        p[.neck3] = mix(.neck1, .head, 0.4)
-        p[.neck4] = mix(.neck1, .head, 0.7)
-        p[.leftShoulder] = mix(.neck1, .leftArm, 0.25)
-        p[.rightShoulder] = mix(.neck1, .rightArm, 0.25)
-        p[.leftHandMid] = p[.leftHand] + (p[.leftHand] - p[.leftForearm]) * 0.3
-        p[.rightHandMid] = p[.rightHand] + (p[.rightHand] - p[.rightForearm]) * 0.3
-        let fwd = p.forward
-        p[.leftToes] = p[.leftFoot] + fwd * 0.12 - Vec3(0, 0.06, 0)
-        p[.rightToes] = p[.rightFoot] + fwd * 0.12 - Vec3(0, 0.06, 0)
-        p[.leftToesEnd] = p[.leftToes] + fwd * 0.05
-        p[.rightToesEnd] = p[.rightToes] + fwd * 0.05
-        let side = p.leftward
-        p[.leftEye] = p[.head] + fwd * 0.08 + side * 0.03 + Vec3(0, 0.06, 0)
-        p[.rightEye] = p[.head] + fwd * 0.08 - side * 0.03 + Vec3(0, 0.06, 0)
-    }
+    static func fillMissing(_ p: inout Pose) { VisionSkeleton.fillMissing(&p) }
 
     private func detect(_ pixels: CVPixelBuffer, time: Double, lens: CameraLens) {
         let request = VNDetectHumanBodyPose3DRequest()

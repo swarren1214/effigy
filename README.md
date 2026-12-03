@@ -39,10 +39,44 @@ otherwise the same sign-in git uses.
 2. On the Mac click **Add a Phone…**, tap the Mac on the device, type the 6-digit code.
 3. **Calibrate:** print the floor marker (exactly 20 cm), lay it flat in the middle, run the
    three steps (marker, walk, T-pose).
-4. **Live:** type a take name and press **Record** (⌘R). Press again to stop.
+4. **Live:** type a take name and press **Record** (⌘R). Press again to stop. The record
+   button on any connected iPhone or iPad does the same: it asks the Mac, and the Mac starts
+   or stops every camera together, so takes stay in sync whichever device you press.
 5. **Takes:** review, adjust cleanup, then **Send to Unreal Inbox** (choose the project in
    Settings first) or **Export File…**.
 6. In Unreal: Tools → Execute Python Script… → `<Project>/Inbox/import_inbox.py`.
+
+### The camera screen
+
+Effigy Camera keeps its controls off the picture. They sit in a strip at the end of the device
+the home indicator is on (the right or left edge in landscape, the bottom in portrait): camera
+name, a tracking light, the record button and a **more** button. Status (frame rate, joints,
+battery, heat), the lens, and **Whole / Fill** are behind **more**. **Whole** is the default and
+shows everything the camera records, clear of the controls and the Dynamic Island; **Fill**
+crops the edges and floats the controls over it. Tap the picture to hide the controls. Warnings
+(heat, battery, calibration) appear as one small label only while they apply, and a red outline
+on the picture shows a take is recording.
+
+### Selfie camera
+
+**more → Camera → Selfie** switches Effigy Camera to the front camera, so you can see yourself
+while you perform. It works differently from the rear camera:
+
+- **Tracking:** ARKit only tracks bodies with the rear camera, so the selfie camera uses Apple's
+  Vision 3D body pose on the phone (17 joints, as often as it keeps up; the frames in between
+  reuse the last answer). It is rougher than ARKit, so the solve trusts it less, like a Mac
+  camera. The final pass and GEM-X read its full video afterwards.
+- **Movement:** the phone still tracks where it is (ARKit world tracking with the rear camera),
+  so a selfie camera can move during a take.
+- **Calibration:** it can't see the floor marker. Use it alone, or place it among other cameras
+  with **Refine Calibration From This Take**.
+- **Depth:** the TrueDepth sensor's readings are saved with the take as `<Cam>.depth` (a
+  320-pixel-wide grid of millimetres per reading). The take's inspector then shows a
+  **Depth sensor** section: the share of body joints the sensor had a reading for, how far the
+  performer was, the sensor's reach, and the gap between its readings and the tracked body.
+  The sensor is built for faces at arm's length, so this is there to measure what it gives
+  at performance distance. The solve does not use depth yet.
+- The picture is shown mirrored, as in the Camera app; the recording is not mirrored.
 
 ## Phase 3: Live Link, face and audio
 
@@ -161,6 +195,57 @@ The lens centre is assumed to be the image centre, and one focal length is used 
 
 Not built yet from S2: the phone's hero viewfinder, re-anchoring to the floor marker mid-take,
 and the scene origin in the Unreal level.
+
+## Framing-safe retarget (One-to-One Shot Plan, S4)
+
+A retarget onto a MetaHuman of a different build scales how far the body travels and lets the
+feet drift, so a shot framed on you no longer frames the character. A take can be sent so the
+character is put back over you.
+
+- **Choice per take:** Takes → inspector → **On the MetaHuman**. **Match positions** keeps the
+  hips and feet over yours on the ground in every frame (framing wins). **Match the pose** is the
+  plain retarget (proportions win). Takes sent with a camera default to positions; others to the
+  pose.
+- **What is sent:** `<Asset>.contacts.json` beside the animation: where the solved pelvis, feet
+  and hands were in every frame, when each foot was planted, and when a hand was resting on
+  something (it stayed put while the body moved, or it was down at the floor).
+- **In Unreal:** after the IK Retargeter has run, the importer rewrites the pelvis, leg and arm
+  tracks of the retargeted animation. The pelvis moves sideways to sit over yours and keeps the
+  retarget's height (which already scales with leg length). Each leg is then re-solved (two-bone
+  IK, keeping the knee's bend direction and the foot's facing) so the foot stands where yours
+  stood, at the retarget's own foot height. A hand is pulled to where yours rested only during
+  those spans, easing in and out.
+- **Report:** `Inbox/import_report.json` gets a `framing` entry per take: how far the hips and
+  feet had to be moved (the drift the plain retarget would have had), how many frames a hand was
+  held, and `outOfReach`, the frames where the character's leg or arm was too short to get
+  there. If anything fails, the plain retarget is kept and the reason is in the report.
+- **Limits:** heights are the character's, not yours, so a much taller or shorter MetaHuman
+  still frames differently at the head. Needs the MetaHuman bone names (`pelvis`, `thigh_l`,
+  `calf_l`, `foot_l`, `upperarm_l`…).
+
+## GEM-X pass (One-to-One Shot Plan, S3 — experimental)
+
+A second reading of the shot camera's video by [NVIDIA GEM-X](https://github.com/NVlabs/GEM-X),
+to find out whether it follows the performer more closely than the phone's own ARKit tracking.
+It is a measurement step for now: nothing uses it unless you run it on a take.
+
+- **Setup:** a GEM-X checkout with its virtual environment, models and SOMA assets, by default
+  in `~/Developer/gem-x` (Settings → GEM-X). Code is Apache 2.0; the models are under NVIDIA's
+  Open Model License.
+- **Run:** Takes → a take's inspector → **Run GEM-X**. It reads the take's shot camera (or the
+  first phone whose video has arrived), saves `<Cam>.gemx.joints` next to the phone's own
+  `<Cam>.joints`, and solves the take again from it.
+- **Compare:** the section shows the shot match from before and with GEM-X. The switch
+  **Solve from GEM-X's reading** flips between the two, so the preview and the numbers can be
+  compared on the same take. Run the final pass first: the shot match needs its 2D points.
+- **How:** `Effigy/Resources/effigy_gemx.py` runs in GEM-X's Python. It turns the video
+  upright, gives GEM-X the phone's real lens and the camera rotation ARKit tracked (so GEM-X
+  doesn't have to guess how the camera moved), and returns 30 joints-per-second frames in the
+  camera's own space. `GemX.frames` (EffigyKit) places each frame in the room with the camera
+  transform the phone recorded at that moment and maps GEM-X's skeleton (SOMA) onto Effigy's
+  joints. Recordings over 60 seconds are read in overlapping pieces and blended.
+- **Limits:** one person; phones only (no Mac cameras); hands still come from the final pass;
+  the detector and feature models run on the Mac's GPU, the small motion model on the CPU.
 
 ## Hand poses
 

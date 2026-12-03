@@ -68,6 +68,9 @@ public enum ControlMessage: Codable, Sendable {
     case takeFinished(take: String, files: [TakeFileInfo])
     case fileDone(take: String, file: String)
     case error(String)
+    /// The record button on a camera: asks the Mac to start (or stop) the take on every camera.
+    /// The Mac stays in charge, so all cameras still start from its `startTake`.
+    case requestRecording(start: Bool)
 
     // Mac → device
     case macHello(macID: String, macName: String)
@@ -83,6 +86,8 @@ public enum ControlMessage: Codable, Sendable {
     case sendFiles(take: String)
     case setPreview(fps: Int, maxWidth: Int)
     case calibrateMarker(on: Bool)
+    /// The Mac's answer when it can't do what a camera's record button asked.
+    case recordRefused(reason: String)
 }
 
 // MARK: - Skeleton frames (binary, ~750 bytes)
